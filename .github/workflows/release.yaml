@@ -25,6 +25,12 @@ jobs:
           - os: darwin
             arch: arm64
             artifact_name: phpv-${{ github.event.release.tag_name }}-darwin-arm64
+          - os: windows
+            arch: amd64
+            artifact_name: phpv-${{ github.event.release.tag_name }}-windows-amd64.exe
+          - os: windows
+            arch: arm64
+            artifact_name: phpv-${{ github.event.release.tag_name }}-windows-arm64.exe
 
     runs-on: ubuntu-latest
 

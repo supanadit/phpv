@@ -111,6 +111,9 @@ func (s *SiloRepository) Extract(archivePath string, destDir string) (extracted 
 			os.RemoveAll(tmpDir)
 			return false, fmt.Errorf("unsupported archive format: %s", archivePath)
 		}
+	case ".zip":
+		f.Close()
+		return repository.ExtractZip(archivePath, tmpDir, destDir)
 	default:
 		os.RemoveAll(tmpDir)
 		return false, fmt.Errorf("unsupported archive format: %s", archivePath)

@@ -3,6 +3,7 @@ package memory
 import (
 	"bufio"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/supanadit/phpv/domain"
@@ -193,6 +194,9 @@ func (c *SystemCatalog) BuildToolsForDistro(distro string) map[string]string {
 }
 
 func (c *SystemCatalog) Detect() (domain.Distro, error) {
+	if runtime.GOOS == "windows" {
+		return domain.Distro{Name: "windows", PM: "winget"}, nil
+	}
 	f, err := os.Open("/etc/os-release")
 	if err != nil {
 		return domain.Distro{Name: "unknown", PM: "unknown"}, nil

@@ -10,4 +10,5 @@ type ConfigData struct {
 	Server        string `toml:"server,omitempty"`
 	ServerVersion string `toml:"server_version,omitempty"`
 	ServerSAPI    string `toml:"server_sapi,omitempty"`
+	ThreadSafety  string `toml:"thread_safety,omitempty"`
 }

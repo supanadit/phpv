@@ -33,6 +33,7 @@ var knownKeys = []keyDef{
 	{key: "server", typ: "string", desc: "Global default webserver for `phpv server run` (caddy, nginx, apache)"},
 	{key: "server_version", typ: "string", desc: "Default webserver version for `phpv server run`"},
 	{key: "server_sapi", typ: "string", desc: "Global default PHP SAPI for `phpv server run` (fpm, modphp)"},
+	{key: "thread_safety", typ: "string", desc: "Default Windows PHP thread safety variant (nts, ts)"},
 }
 
 var knownMap map[string]keyDef
@@ -95,6 +96,8 @@ func (s *Service) Get(key string) (string, error) {
 			return s.data.ServerVersion, nil
 		case "server_sapi":
 			return s.data.ServerSAPI, nil
+		case "thread_safety":
+			return s.data.ThreadSafety, nil
 		}
 	case "int":
 		switch key {
@@ -150,6 +153,11 @@ func (s *Service) Set(key, value string) error {
 				return fmt.Errorf("invalid SAPI %q (available: fpm, modphp)", value)
 			}
 			s.data.ServerSAPI = value
+		case "thread_safety":
+			if value != "nts" && value != "ts" {
+				return fmt.Errorf("invalid thread_safety %q (available: nts, ts)", value)
+			}
+			s.data.ThreadSafety = value
 		}
 	case "int":
 		n, err := parseInt(value)
@@ -201,6 +209,8 @@ func (s *Service) List() ([]string, error) {
 				v = s.data.Server
 			case "server_version":
 				v = s.data.ServerVersion
+			case "thread_safety":
+				v = s.data.ThreadSafety
 			}
 		case "int":
 			switch k.key {

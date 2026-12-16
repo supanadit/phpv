@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/supanadit/phpv/domain"
 )
@@ -141,13 +140,4 @@ func (r *DoctorRepository) IsDirInPath(dir string) bool {
 func (r *DoctorRepository) IsSystemMode(root string) bool {
 	_, err := os.Stat(filepath.Join(root, ".phpv_system"))
 	return err == nil
-}
-
-// FreeDiskBytes returns the free bytes on the filesystem containing path.
-func (r *DoctorRepository) FreeDiskBytes(path string) (uint64, error) {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(path, &stat); err != nil {
-		return 0, err
-	}
-	return stat.Bavail * uint64(stat.Bsize), nil
 }

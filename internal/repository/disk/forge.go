@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 
 	"github.com/supanadit/phpv/internal/repository"
 
@@ -87,7 +86,7 @@ func (f *ForgeRepository) Install(ctx context.Context, req domain.InstallRequest
 	// and install-cgi run concurrently, failing with "File exists".
 	install := exec.CommandContext(ctx, "make", "-j1", installTarget)
 	install.Dir = buildDir
-	install.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	repository.SetProcessGroup(install)
 	if verbose {
 		install.Stdout = os.Stdout
 		install.Stderr = os.Stderr

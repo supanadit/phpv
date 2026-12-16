@@ -34,8 +34,7 @@ func (h *PHPHandler) versions(cmd *cobra.Command, args []string) error {
 		if !e.IsDir() {
 			continue
 		}
-		phpBin := filepath.Join(phpDir, e.Name(), "bin", "php")
-		if _, err := os.Stat(phpBin); err == nil {
+		if findPHPBinary(filepath.Join(phpDir, e.Name())) != "" {
 			installed = append(installed, e.Name())
 		}
 	}
@@ -198,6 +197,8 @@ integration via 'phpv init'. Use 'system' to fall back to the system PHP.
 	cmd.Flags().Bool("local", false, "Set as local project version (writes .php-version in CWD)")
 	cmd.Flags().Bool("print", false, "Print an export statement for the current shell (used by shell integration)")
 	cmd.Flags().MarkHidden("print")
+	cmd.Flags().String("shell", "", "Target shell syntax for --print (bash, zsh, ksh, fish, pwsh, cmd)")
+	cmd.Flags().MarkHidden("shell")
 	cmd.MarkFlagsMutuallyExclusive("global", "local")
 	return cmd
 }

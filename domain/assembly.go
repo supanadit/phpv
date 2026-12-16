@@ -34,6 +34,8 @@ type AssembleSpec struct {
 	Jobs          int
 	Force         bool
 	TC            Toolchain
+	ThreadSafety  string // "nts" or "ts" (Windows; default "nts")
+	FromSource    bool   // force source compilation on Windows
 }
 
 // ApacheModuleSpec groups the inputs to building a mod_php module.

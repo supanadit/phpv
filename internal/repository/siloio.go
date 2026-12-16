@@ -2,6 +2,7 @@ package repository
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"encoding/hex"
 	"fmt"
 	"hash"
@@ -254,4 +255,82 @@ func ExtractXz(archivePath string, tmpDir string, destDir string) (bool, error) 
 	}
 
 	return true, nil
+}
+
+// ExtractZip extracts a .zip archive into destDir using a .tmp staging directory
+// and atomic rename.
+func ExtractZip(archivePath string, tmpDir string, destDir string) (bool, error) {
+	r, err := zip.OpenReader(archivePath)
+	if err != nil {
+		os.RemoveAll(tmpDir)
+		return false, fmt.Errorf("open zip %s: %w", archivePath, err)
+	}
+
+	cleanTmp := filepath.Clean(tmpDir)
+	for _, f := range r.File {
+		target := filepath.Join(cleanTmp, f.Name)
+		cleanTarget := filepath.Clean(target)
+		if cleanTarget != cleanTmp && !strings.HasPrefix(cleanTarget, cleanTmp+string(os.PathSeparator)) {
+			continue
+		}
+
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(cleanTarget, 0o755); err != nil {
+				r.Close()
+				os.RemoveAll(tmpDir)
+				return false, fmt.Errorf("mkdir %s: %w", cleanTarget, err)
+			}
+			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(cleanTarget), 0o755); err != nil {
+			r.Close()
+			os.RemoveAll(tmpDir)
+			return false, fmt.Errorf("mkdir for %s: %w", cleanTarget, err)
+		}
+
+		if err := extractZipFile(f, cleanTarget); err != nil {
+			r.Close()
+			os.RemoveAll(tmpDir)
+			return false, err
+		}
+	}
+
+	if err := r.Close(); err != nil {
+		os.RemoveAll(tmpDir)
+		return false, fmt.Errorf("close zip %s: %w", archivePath, err)
+	}
+
+	if err := os.Rename(tmpDir, destDir); err != nil {
+		os.RemoveAll(tmpDir)
+		return false, fmt.Errorf("move %s to %s: %w", tmpDir, destDir, err)
+	}
+
+	return true, nil
+}
+
+func extractZipFile(f *zip.File, target string) error {
+	rc, err := f.Open()
+	if err != nil {
+		return fmt.Errorf("open zip entry %s: %w", f.Name, err)
+	}
+	defer rc.Close()
+
+	mode := f.Mode()
+	if mode == 0 {
+		mode = 0o644
+	}
+	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", target, err)
+	}
+	if _, err := io.Copy(out, rc); err != nil {
+		out.Close()
+		return fmt.Errorf("write %s: %w", target, err)
+	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", target, err)
+	}
+	_ = os.Chtimes(target, f.Modified, f.Modified)
+	return nil
 }

@@ -18,6 +18,21 @@
 # Package that holds the Version var, injected via -ldflags.
 VERSION_PKG := main
 
+ifeq ($(OS),Windows_NT)
+VERSION := $(shell git describe --tags --always --dirty 2>nul)
+ifeq ($(VERSION),)
+VERSION := dev
+endif
+BIN := bin/phpv.exe
+PHPV_ROOT ?= $(USERPROFILE)/.phpv
+INSTALL_BIN := $(PHPV_ROOT)/bin/phpv.exe
+GO ?= go
+MKDIR_BIN := if not exist "$(subst /,\,$(dir $(BIN)))" mkdir "$(subst /,\,$(dir $(BIN)))"
+MKDIR_INSTALL := if not exist "$(subst /,\,$(dir $(INSTALL_BIN)))" mkdir "$(subst /,\,$(dir $(INSTALL_BIN)))"
+INSTALL_CMD := copy /Y "$(subst /,\,$(BIN))" "$(subst /,\,$(INSTALL_BIN))" >nul
+POST_INSTALL_CMD := powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SkipBuild
+CLEAN_CMD := if exist bin rmdir /S /Q bin
+else
 # Default to the nearest git tag; fall back to a short SHA, then "dev".
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
@@ -30,6 +45,11 @@ INSTALL_BIN := $(PHPV_ROOT)/bin/phpv
 
 # Go command. Respects PATH; falls back to common install locations if missing.
 GO ?= $(shell command -v go 2>/dev/null || echo /usr/local/go/bin/go)
+MKDIR_BIN := mkdir -p $(dir $(BIN))
+MKDIR_INSTALL := mkdir -p $(dir $(INSTALL_BIN))
+INSTALL_CMD := install -m 0755 $(BIN) $(INSTALL_BIN)
+CLEAN_CMD := rm -rf bin
+endif
 
 LDFLAGS := -ldflags "-X $(VERSION_PKG).version=$(VERSION)"
 
@@ -40,20 +60,23 @@ LDFLAGS := -ldflags "-X $(VERSION_PKG).version=$(VERSION)"
 all: build
 
 build:
-	@mkdir -p $(dir $(BIN))
+	@$(MKDIR_BIN)
 	@echo "==> Building phpv $(VERSION)"
 	$(GO) build $(LDFLAGS) -o $(BIN) ./app/main.go
 	@echo "✓ Built $(BIN)"
 
 install: build
-	@mkdir -p $(dir $(INSTALL_BIN))
+	@$(MKDIR_INSTALL)
 	@echo "==> Installing to $(INSTALL_BIN)"
-	install -m 0755 $(BIN) $(INSTALL_BIN)
+	@$(INSTALL_CMD)
+ifdef POST_INSTALL_CMD
+	@$(POST_INSTALL_CMD)
+endif
 	@echo "✓ Installed phpv $(VERSION) to $(INSTALL_BIN)"
 	@echo "    (PHPV_ROOT=$(PHPV_ROOT))"
 
 clean:
-	rm -rf bin
+	@$(CLEAN_CMD)
 	@echo "✓ Cleaned build artifacts"
 
 test:

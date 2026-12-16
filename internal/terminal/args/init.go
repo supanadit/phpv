@@ -3,6 +3,8 @@ package args
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -13,8 +15,8 @@ func (h *PHPHandler) initCmd() *cobra.Command {
 		Use:   "init [shell]",
 		Short: "Generate shell integration script",
 		Long: `Generate shell integration for PHP version switching.
-Supports: bash, zsh, fish, pwsh, ksh.
-If no shell is specified, auto-detects from $SHELL.`,
+Supports: bash, zsh, fish, pwsh, cmd, ksh.
+If no shell is specified, auto-detects from $SHELL (defaults to pwsh on Windows).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: h.initShell,
 	}
@@ -47,7 +49,7 @@ func (h *PHPHandler) initShell(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("regenerate shims: %w", err)
 	}
 
-	bin := h.siloSvc.GetSilo().Root + "/bin"
+	bin := filepath.Join(h.siloSvc.GetSilo().Root, "bin")
 
 	switch shell {
 	case "bash", "zsh", "ksh":
@@ -59,8 +61,13 @@ func (h *PHPHandler) initShell(cmd *cobra.Command, args []string) error {
 	case "pwsh":
 		fmt.Printf("$env:PATH = \"%s;$env:PATH\"\n", bin)
 		fmt.Printf(phpvShellFunctionPwsh)
+	case "cmd":
+		fmt.Printf("@echo off\nset \"PATH=%s;%%PATH%%\"\n", bin)
+		fmt.Println("REM Per-shell switching in CMD:")
+		fmt.Println(`REM   for /f "delims=" %i in ('phpv use --print --shell cmd 8.4') do %i`)
+		fmt.Println("REM Or use: phpv use 8.4 --global  /  phpv use 8.4 --local")
 	default:
-		return fmt.Errorf("unsupported shell: %s (supported: bash, zsh, fish, pwsh, ksh)", shell)
+		return fmt.Errorf("unsupported shell: %s (supported: bash, zsh, fish, pwsh, cmd, ksh)", shell)
 	}
 	return nil
 }
@@ -94,7 +101,7 @@ function phpv
         if contains -- --global $argv; or contains -- --local $argv
             command phpv use $argv
         else
-            command phpv use --print $argv | source
+            command phpv use --print --shell fish $argv | source
         end
     else
         command phpv $argv
@@ -104,15 +111,17 @@ end
 
 const phpvShellFunctionPwsh = `
 function global:phpv {
-    if ($args[0] -eq "use") {
-        $rest = $args[1..($args.Count - 1)]
+    $phpvExe = (Get-Command phpv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (-not $phpvExe) { $phpvExe = "phpv.exe" }
+    if ($args.Count -gt 0 -and $args[0] -eq "use") {
+        $rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
         if ($rest -contains "--global" -or $rest -contains "--local") {
-            & phpv use @rest
+            & $phpvExe use @rest
         } else {
-            & phpv use --print @rest | ForEach-Object { Invoke-Expression $_ }
+            & $phpvExe use --print --shell pwsh @rest | ForEach-Object { Invoke-Expression $_ }
         }
     } else {
-        & phpv @args
+        & $phpvExe @args
     }
 }
 `
@@ -120,14 +129,19 @@ function global:phpv {
 func detectShell() string {
 	shell := os.Getenv("SHELL")
 	if shell == "" {
+		if runtime.GOOS == "windows" {
+			return "pwsh"
+		}
 		return "bash"
 	}
-	parts := strings.Split(shell, "/")
-	name := parts[len(parts)-1]
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe")
 	switch name {
 	case "bash", "zsh", "fish", "pwsh", "ksh":
 		return name
 	default:
+		if runtime.GOOS == "windows" {
+			return "pwsh"
+		}
 		return "bash"
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -33,6 +34,7 @@ var registry = []Toolchain{
 	{Name: "gcc", CC: "gcc", CXX: "g++", Hint: "install your distribution's C compiler package (e.g. build-essential, gcc)"},
 	{Name: "clang", CC: "clang", CXX: "clang++", Hint: "install clang from your distribution's package manager"},
 	{Name: "zig", CC: "zig cc", CXX: "zig c++", Hint: "install zig from https://ziglang.org/download/"},
+	{Name: "msvc", CC: "cl", CXX: "cl", Hint: "install Visual Studio Build Tools with 'Desktop development with C++' (https://visualstudio.microsoft.com/downloads/)"},
 }
 
 // Names returns the name of every registered compiler.
@@ -58,10 +60,13 @@ func Resolve(name string) (Toolchain, error) {
 	return Toolchain{}, fmt.Errorf("unknown compiler %q (available: %s)", name, strings.Join(Names(), ", "))
 }
 
-// Default returns the platform default toolchain: clang on macOS, gcc elsewhere.
+// Default returns the platform default toolchain: msvc on Windows, clang on macOS, gcc elsewhere.
 func Default() Toolchain {
 	name := "gcc"
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "windows":
+		name = "msvc"
+	case "darwin":
 		name = "clang"
 	}
 	tc, _ := Resolve(name)
@@ -82,6 +87,16 @@ func (t Toolchain) Setenv() {
 
 // Check returns an error when the compiler binary is not on PATH.
 func (t Toolchain) Check() error {
+	if t.Name == "msvc" && runtime.GOOS == "windows" {
+		if _, err := exec.LookPath("cl"); err == nil {
+			return nil
+		}
+		vswhere := filepath.Join(os.Getenv("ProgramFiles(x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
+		if out, err := exec.Command(vswhere, "-latest", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath").Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+			return nil
+		}
+		return fmt.Errorf("compiler %q is not available: %s", t.Name, t.Hint)
+	}
 	bin := t.CC
 	if i := strings.IndexByte(bin, ' '); i >= 0 {
 		bin = bin[:i]

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/supanadit/phpv/domain"
@@ -62,16 +63,65 @@ func (s *Service) SetSystemMode(enabled bool) error {
 	return s.silo.SetSystemMode(enabled)
 }
 
+func shimFilename(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".cmd"
+	}
+	return name
+}
+
 func (s *Service) WriteShim(def shimDef) error {
-	content, err := s.renderShim(def)
+	var content string
+	var err error
+	if runtime.GOOS == "windows" {
+		content, err = s.renderWindowsShim(def)
+	} else {
+		content, err = s.renderShim(def)
+	}
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(s.bin, def.Name)
+	path := filepath.Join(s.bin, shimFilename(def.Name))
 	if err := os.MkdirAll(s.bin, 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(path, []byte(content), 0o755)
+}
+
+func (s *Service) renderWindowsShim(def shimDef) (string, error) {
+	var preExec, execLine string
+	phpLookup := "set \"PHP_BIN=%PHPV_PREFIX%\\bin\\php.exe\"\r\nif not exist \"%PHP_BIN%\" set \"PHP_BIN=%PHPV_PREFIX%\\php.exe\"\r\n"
+	switch def.Kind {
+	case kindBinary:
+		execLine = fmt.Sprintf(
+			"set \"TARGET_BIN=%%PHPV_PREFIX%%\\bin\\%s.exe\"\r\nif not exist \"%%TARGET_BIN%%\" set \"TARGET_BIN=%%PHPV_PREFIX%%\\%s.exe\"\r\n\"%%TARGET_BIN%%\" %%*\r\nexit /b %%ERRORLEVEL%%",
+			def.Name, def.Name,
+		)
+	case kindPhar:
+		pharRel := strings.ReplaceAll(def.PharRel, "/", "\\")
+		if def.Name == "composer" {
+			preExec = "set \"COMPOSER_HOME=%PHPV_PREFIX%\\composer\"\r\n"
+			execLine = fmt.Sprintf(
+				"%s\"%%PHP_BIN%%\" \"%%PHPV_PREFIX%%\\%s\" %%*\r\nset \"_COMPOSER_STATUS=%%ERRORLEVEL%%\"\r\nif \"%%_COMPOSER_STATUS%%\"==\"0\" if \"%%~1\"==\"global\" (\r\n    phpv rehash >nul 2>&1\r\n)\r\nexit /b %%_COMPOSER_STATUS%%",
+				phpLookup, pharRel,
+			)
+		} else {
+			execLine = fmt.Sprintf(
+				"%s\"%%PHP_BIN%%\" \"%%PHPV_PREFIX%%\\%s\" %%*\r\nexit /b %%ERRORLEVEL%%",
+				phpLookup, pharRel,
+			)
+		}
+	case kindVendorBin:
+		execLine = fmt.Sprintf(
+			"set \"VBIN=%%PHPV_PREFIX%%\\composer\\vendor\\bin\\%s\"\r\nif not exist \"%%VBIN%%\" (\r\n    echo Error: %s is not installed for the active PHP version ^(%%PHPV_VERSION%%^). Run 'composer global require ^<package^>' or switch PHP version. >&2\r\n    exit /b 1\r\n)\r\n%s\"%%PHP_BIN%%\" \"%%VBIN%%\" %%*\r\nexit /b %%ERRORLEVEL%%",
+			def.Name, def.Name, phpLookup,
+		)
+	default:
+		return "", fmt.Errorf("unknown shim kind")
+	}
+	out := strings.Replace(windowsShimTemplate, "{{PRE_EXEC}}", preExec, 1)
+	out = strings.Replace(out, "{{EXEC}}", execLine, 1)
+	return out, nil
 }
 
 func (s *Service) renderShim(def shimDef) (string, error) {
@@ -148,7 +198,7 @@ func (s *Service) pruneStaleShims(generated map[string]bool) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == "phpv" || generated[name] {
+		if name == "phpv" || name == "phpv.exe" || generated[name] {
 			continue
 		}
 		path := filepath.Join(s.bin, name)
@@ -175,7 +225,7 @@ func (s *Service) RegenerateAll() error {
 	}
 	generated := make(map[string]bool)
 	for _, def := range defaultShims() {
-		generated[def.Name] = true
+		generated[shimFilename(def.Name)] = true
 	}
 	// Regenerate phar shims (composer, pie, etc.) and vendor-bin shims by
 	// scanning installed PHP versions. Default binary shims and phars win
@@ -210,7 +260,7 @@ func (s *Service) RegenerateAll() error {
 				continue
 			}
 			seen[name] = true
-			generated[name] = true
+			generated[shimFilename(name)] = true
 			if err := s.WritePhar(name, "phar/"+pe.Name()); err != nil {
 				return fmt.Errorf("write phar shim %s: %w", name, err)
 			}
@@ -236,7 +286,7 @@ func (s *Service) RegenerateAll() error {
 				continue
 			}
 			seen[name] = true
-			generated[name] = true
+			generated[shimFilename(name)] = true
 			if err := s.WriteVendorBin(name); err != nil {
 				return fmt.Errorf("write vendor-bin shim %s: %w", name, err)
 			}
@@ -261,6 +311,9 @@ func IsValidVersion(v string) bool {
 
 //go:embed shim.tmpl
 var shimTemplate string
+
+//go:embed shim-windows.tmpl
+var windowsShimTemplate string
 
 //go:embed system-binary.tmpl
 var systemBinaryBlock string

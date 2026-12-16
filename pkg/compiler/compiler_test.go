@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -41,7 +42,7 @@ func TestResolveEveryRegisteredCompiler(t *testing.T) {
 		if len(env) != 2 || env[0] != "CC="+tc.CC || env[1] != "CXX="+tc.CXX {
 			t.Errorf("Env() = %v, want [CC=%s CXX=%s]", env, tc.CC, tc.CXX)
 		}
-		if err := tc.Check(); err != nil && name != "zig" {
+		if err := tc.Check(); err != nil && name != "zig" && name != "msvc" && !(runtime.GOOS == "windows" && (name == "gcc" || name == "clang")) {
 			// gcc/clang are the platform defaults and must exist on a build
 			// host; zig is optional so a missing install is not a test failure.
 			t.Errorf("Check() for %q: %v", name, err)
@@ -69,7 +70,11 @@ func TestCheckMissingCompiler(t *testing.T) {
 }
 
 func TestCheckUsesOnlyTheBinaryOfAMultiWordCC(t *testing.T) {
-	tc := Toolchain{Name: "sh", CC: "sh cc", CXX: "sh c++"}
+	bin := "sh"
+	if runtime.GOOS == "windows" {
+		bin = "cmd"
+	}
+	tc := Toolchain{Name: bin, CC: bin + " cc", CXX: bin + " c++"}
 	if err := tc.Check(); err != nil {
 		t.Fatalf("Check() should look up the first word of CC, got %v", err)
 	}

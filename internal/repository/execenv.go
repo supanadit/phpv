@@ -4,11 +4,10 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"syscall"
 )
 
 func RunCmd(ctx context.Context, cmd *exec.Cmd, verbose bool) ([]byte, error) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	SetProcessGroup(cmd)
 	if verbose {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr

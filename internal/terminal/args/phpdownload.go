@@ -65,5 +65,7 @@ Version syntax:
 	cmd.Flags().Bool("force", false, "Skip state checks and reinstall")
 	cmd.Flags().Bool("minimal", false, "Build with --enable-cli only (no default extensions)")
 	cmd.Flags().String("compiler", "", fmt.Sprintf("C compiler to use (%s); defaults to the phpv compiler config key, then the platform default", strings.Join(compiler.Names(), ", ")))
+	cmd.Flags().String("thread-safety", "", "Windows thread safety variant: nts (recommended) or ts (defaults to config thread_safety, then nts)")
+	cmd.Flags().Bool("from-source", false, "Compile PHP from source instead of downloading prebuilt binaries (Windows)")
 	return cmd
 }

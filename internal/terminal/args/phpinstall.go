@@ -3,10 +3,12 @@ package args
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/supanadit/phpv/domain"
+	"github.com/supanadit/phpv/pkg/compiler"
 	"github.com/supanadit/phpv/pkg/source"
 )
 
@@ -54,6 +56,21 @@ func (h *PHPHandler) install(cmd *cobra.Command, args []string) error {
 	verbose, _ := cmd.Flags().GetBool("verbose")
 	jobsFlag, _ := cmd.Flags().GetInt("jobs")
 	compilerFlag, _ := cmd.Flags().GetString("compiler")
+	threadSafetyFlag, _ := cmd.Flags().GetString("thread-safety")
+	fromSource, _ := cmd.Flags().GetBool("from-source")
+
+	threadSafety := strings.ToLower(strings.TrimSpace(threadSafetyFlag))
+	if threadSafety == "" && h.configSvc != nil {
+		if cfgTS, err := h.configSvc.Get("thread_safety"); err == nil && cfgTS != "" {
+			threadSafety = cfgTS
+		}
+	}
+	if threadSafety == "" {
+		threadSafety = "nts"
+	}
+	if threadSafety != "nts" && threadSafety != "ts" {
+		return fmt.Errorf("invalid --thread-safety %q (must be \"nts\" or \"ts\")", threadSafetyFlag)
+	}
 
 	jobs := resolveJobs(jobsFlag, h.configSvc)
 
@@ -61,9 +78,14 @@ func (h *PHPHandler) install(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("cannot use --ext with --minimal")
 	}
 
-	tc, err := h.selectToolchain(compilerFlag)
-	if err != nil {
-		return err
+	isWindowsPrebuilt := runtime.GOOS == "windows" && !fromSource
+	var tc compiler.Toolchain
+	var err error
+	if !isWindowsPrebuilt {
+		tc, err = h.selectToolchain(compilerFlag)
+		if err != nil {
+			return err
+		}
 	}
 
 	resolvedVersion, resolveErr := h.assemblerSvc.ResolveVersion("php", version)
@@ -106,7 +128,7 @@ func (h *PHPHandler) install(cmd *cobra.Command, args []string) error {
 	}
 
 	var systemPkgs map[string]domain.SystemPackage
-	if !noSystem {
+	if !noSystem && !isWindowsPrebuilt {
 		systemPkgs, err = h.checkSystemDeps(extensions, autoDeps, dryRun)
 		if err != nil {
 			return err
@@ -117,6 +139,9 @@ func (h *PHPHandler) install(cmd *cobra.Command, args []string) error {
 	}
 
 	if dryRun {
+		if isWindowsPrebuilt {
+			fmt.Printf("Would download prebuilt Windows PHP %s (%s)\n", resolvedVersion, strings.ToUpper(threadSafety))
+		}
 		fmt.Println("Dry run complete. Run without --dry-run to install.")
 		return nil
 	}
@@ -142,7 +167,7 @@ func (h *PHPHandler) install(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Installing PHP %s...\n\n", bannerVersion)
 
 	if verbose {
-		result, err := h.assemblerSvc.Assemble(h.ctx, domain.AssembleSpec{Name: "php", Version: version, Static: static, Extensions: extensions, Verbose: true, SystemPkgs: systemPkgs, Jobs: jobs, Force: force, TC: domain.Toolchain{Name: tc.Name, CC: tc.CC, CXX: tc.CXX, Hint: tc.Hint}})
+		result, err := h.assemblerSvc.Assemble(h.ctx, domain.AssembleSpec{Name: "php", Version: version, Static: static, Extensions: extensions, Verbose: true, SystemPkgs: systemPkgs, Jobs: jobs, Force: force, TC: domain.Toolchain{Name: tc.Name, CC: tc.CC, CXX: tc.CXX, Hint: tc.Hint}, ThreadSafety: threadSafety, FromSource: fromSource})
 		if err != nil {
 			return fmt.Errorf("install failed: %w", err)
 		}
@@ -151,6 +176,47 @@ func (h *PHPHandler) install(cmd *cobra.Command, args []string) error {
 			fmt.Printf("✓ PHP %s is already installed\n", result.Version)
 			return nil
 		}
+		if !isWindowsPrebuilt {
+			sharedOnly := h.assemblerSvc.SharedOnlyExtensions(resolvedVersion, extensions)
+			if len(sharedOnly) > 0 {
+				sourceDir := h.siloSvc.SourcePath("php", resolvedVersion)
+				srcPath := source.Find(sourceDir, "php")
+				if srcPath == "" {
+					fmt.Printf("Warning: PHP source not found at %s, skipping shared extension builds\n", sourceDir)
+				} else {
+					for _, ext := range sharedOnly {
+						fmt.Printf("Building %s as shared extension...\n", ext)
+						if err := h.assemblerSvc.InstallExtension(h.ctx, domain.ExtensionInstallRequest{PHPVersion: resolvedVersion, ExtName: ext, PHPSourceDir: srcPath, PHPPrefix: result.Prefix, Jobs: jobs}); err != nil {
+							fmt.Printf("Warning: %s shared build failed: %v\n", ext, err)
+							fmt.Printf("  Run `phpv extension %s add %s` to retry.\n", resolvedVersion, ext)
+						} else {
+							fmt.Printf("✓ %s installed (shared)\n", ext)
+						}
+					}
+				}
+			}
+		}
+		if err := h.shimSvc.RegenerateAll(); err != nil {
+			return fmt.Errorf("regenerate shims: %w", err)
+		}
+		return nil
+	}
+
+	progress, stopProgress := newProgressReporter()
+	result, err := h.assemblerSvc.Assemble(h.ctx, domain.AssembleSpec{Name: "php", Version: version, Static: static, Extensions: extensions, Verbose: false, Progress: progress, SystemPkgs: systemPkgs, Jobs: jobs, Force: force, TC: domain.Toolchain{Name: tc.Name, CC: tc.CC, CXX: tc.CXX, Hint: tc.Hint}, ThreadSafety: threadSafety, FromSource: fromSource})
+	stopProgress()
+
+	if err != nil {
+		fmt.Println()
+		return fmt.Errorf("install failed: %w", err)
+	}
+	fmt.Println()
+	if result.AlreadyInstalled {
+		fmt.Printf("✓ PHP %s is already installed\n", result.Version)
+		return nil
+	}
+
+	if !isWindowsPrebuilt {
 		sharedOnly := h.assemblerSvc.SharedOnlyExtensions(resolvedVersion, extensions)
 		if len(sharedOnly) > 0 {
 			sourceDir := h.siloSvc.SourcePath("php", resolvedVersion)
@@ -166,43 +232,6 @@ func (h *PHPHandler) install(cmd *cobra.Command, args []string) error {
 					} else {
 						fmt.Printf("✓ %s installed (shared)\n", ext)
 					}
-				}
-			}
-		}
-		if err := h.shimSvc.RegenerateAll(); err != nil {
-			return fmt.Errorf("regenerate shims: %w", err)
-		}
-		return nil
-	}
-
-	progress, stopProgress := newProgressReporter()
-	result, err := h.assemblerSvc.Assemble(h.ctx, domain.AssembleSpec{Name: "php", Version: version, Static: static, Extensions: extensions, Verbose: false, Progress: progress, SystemPkgs: systemPkgs, Jobs: jobs, Force: force, TC: domain.Toolchain{Name: tc.Name, CC: tc.CC, CXX: tc.CXX, Hint: tc.Hint}})
-	stopProgress()
-
-	if err != nil {
-		fmt.Println()
-		return fmt.Errorf("install failed: %w", err)
-	}
-	fmt.Println()
-	if result.AlreadyInstalled {
-		fmt.Printf("✓ PHP %s is already installed\n", result.Version)
-		return nil
-	}
-
-	sharedOnly := h.assemblerSvc.SharedOnlyExtensions(resolvedVersion, extensions)
-	if len(sharedOnly) > 0 {
-		sourceDir := h.siloSvc.SourcePath("php", resolvedVersion)
-		srcPath := source.Find(sourceDir, "php")
-		if srcPath == "" {
-			fmt.Printf("Warning: PHP source not found at %s, skipping shared extension builds\n", sourceDir)
-		} else {
-			for _, ext := range sharedOnly {
-				fmt.Printf("Building %s as shared extension...\n", ext)
-				if err := h.assemblerSvc.InstallExtension(h.ctx, domain.ExtensionInstallRequest{PHPVersion: resolvedVersion, ExtName: ext, PHPSourceDir: srcPath, PHPPrefix: result.Prefix, Jobs: jobs}); err != nil {
-					fmt.Printf("Warning: %s shared build failed: %v\n", ext, err)
-					fmt.Printf("  Run `phpv extension %s add %s` to retry.\n", resolvedVersion, ext)
-				} else {
-					fmt.Printf("✓ %s installed (shared)\n", ext)
 				}
 			}
 		}

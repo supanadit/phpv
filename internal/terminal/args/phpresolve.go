@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	vsn "github.com/supanadit/phpv/pkg/version"
@@ -22,15 +23,34 @@ func (h *PHPHandler) use(cmd *cobra.Command, args []string) error {
 	// function from `phpv init` evals it. It must never touch the global
 	// default or regenerate shims.
 	if printOnly {
+		shell, _ := cmd.Flags().GetString("shell")
 		if version == "system" {
-			fmt.Println("unset PHPV_CURRENT")
+			switch shell {
+			case "pwsh":
+				fmt.Println("Remove-Item Env:PHPV_CURRENT -ErrorAction SilentlyContinue")
+			case "cmd":
+				fmt.Println(`set "PHPV_CURRENT="`)
+			case "fish":
+				fmt.Println("set -e PHPV_CURRENT")
+			default:
+				fmt.Println("unset PHPV_CURRENT")
+			}
 			return nil
 		}
 		exactVersion, err := h.resolveVersion(version)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("export PHPV_CURRENT=%q\n", exactVersion)
+		switch shell {
+		case "pwsh":
+			fmt.Printf("$env:PHPV_CURRENT = %q\n", exactVersion)
+		case "cmd":
+			fmt.Printf("set \"PHPV_CURRENT=%s\"\n", exactVersion)
+		case "fish":
+			fmt.Printf("set -gx PHPV_CURRENT %q\n", exactVersion)
+		default:
+			fmt.Printf("export PHPV_CURRENT=%q\n", exactVersion)
+		}
 		return nil
 	}
 
@@ -39,7 +59,11 @@ func (h *PHPHandler) use(cmd *cobra.Command, args []string) error {
 	// an explicit --global/--local it never silently writes the global
 	// default or a project file. Tell the user how to switch.
 	if !global && !local {
-		return fmt.Errorf("per-shell version switching needs shell integration — run `phpv init %s` and restart your shell, or use `phpv use %s --global` (or `--local`)", detectShell(), version)
+		shell := detectShell()
+		if shell == "pwsh" {
+			return fmt.Errorf("per-shell version switching needs shell integration — run `phpv init pwsh | Out-String | Invoke-Expression` (or add it to your $PROFILE), or use `phpv use %s --global` (or `--local`)", version)
+		}
+		return fmt.Errorf("per-shell version switching needs shell integration — run `phpv init %s` and restart your shell, or use `phpv use %s --global` (or `--local`)", shell, version)
 	}
 
 	if version == "system" {
@@ -87,7 +111,10 @@ func (h *PHPHandler) use(cmd *cobra.Command, args []string) error {
 	}
 
 	silo := h.siloSvc.GetSilo()
-	phpBin := filepath.Join(silo.Root, "packages", "php", exactVersion, "bin", "php")
+	phpBin := findPHPBinary(filepath.Join(silo.Root, "packages", "php", exactVersion))
+	if phpBin == "" {
+		phpBin = filepath.Join(silo.Root, "packages", "php", exactVersion, "bin", "php")
+	}
 	fmt.Printf("✓ Switched to PHP %s (%s)\n", exactVersion, phpBin)
 	fmt.Println("Run `phpv init` in your shell to enable version switching.")
 	return nil
@@ -99,8 +126,7 @@ func (h *PHPHandler) resolveActivePHP() (string, error) {
 	// 1. Check PHPV_CURRENT env var.
 	if envVer := os.Getenv("PHPV_CURRENT"); envVer != "" {
 		silo := h.siloSvc.GetSilo()
-		phpBin := filepath.Join(silo.Root, "packages", "php", envVer, "bin", "php")
-		if _, err := os.Stat(phpBin); err == nil {
+		if phpBin := findPHPBinary(filepath.Join(silo.Root, "packages", "php", envVer)); phpBin != "" {
 			return phpBin, nil
 		}
 	}
@@ -108,8 +134,7 @@ func (h *PHPHandler) resolveActivePHP() (string, error) {
 	// 2. Check .php-version or .phpvrc in current or parent directories.
 	if ver := findProjectVersionFile(); ver != "" {
 		silo := h.siloSvc.GetSilo()
-		phpBin := filepath.Join(silo.Root, "packages", "php", ver, "bin", "php")
-		if _, err := os.Stat(phpBin); err == nil {
+		if phpBin := findPHPBinary(filepath.Join(silo.Root, "packages", "php", ver)); phpBin != "" {
 			return phpBin, nil
 		}
 	}
@@ -118,8 +143,7 @@ func (h *PHPHandler) resolveActivePHP() (string, error) {
 	defaultVer, err := h.siloSvc.GetDefault()
 	if err == nil && defaultVer != "" {
 		silo := h.siloSvc.GetSilo()
-		phpBin := filepath.Join(silo.Root, "packages", "php", defaultVer, "bin", "php")
-		if _, err := os.Stat(phpBin); err == nil {
+		if phpBin := findPHPBinary(filepath.Join(silo.Root, "packages", "php", defaultVer)); phpBin != "" {
 			return phpBin, nil
 		}
 	}
@@ -190,12 +214,32 @@ func (h *PHPHandler) installedPHPVersions() ([]string, error) {
 		if !e.IsDir() {
 			continue
 		}
-		phpBin := filepath.Join(phpDir, e.Name(), "bin", "php")
-		if _, err := os.Stat(phpBin); err == nil {
+		if findPHPBinary(filepath.Join(phpDir, e.Name())) != "" {
 			installed = append(installed, e.Name())
 		}
 	}
 	return installed, nil
+}
+
+func findPHPBinary(prefix string) string {
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		candidates = []string{
+			filepath.Join(prefix, "bin", "php.exe"),
+			filepath.Join(prefix, "php.exe"),
+			filepath.Join(prefix, "bin", "php"),
+		}
+	} else {
+		candidates = []string{
+			filepath.Join(prefix, "bin", "php"),
+		}
+	}
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
 }
 
 // resolveVersion resolves a version constraint to an exact installed version.

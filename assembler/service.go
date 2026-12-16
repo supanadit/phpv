@@ -258,6 +258,24 @@ func (s *Service) Assemble(ctx context.Context, spec AssembleSpec) (*AssemblerRe
 		}
 	}()
 
+	if name == "php" && runtime.GOOS == "windows" {
+		var res *AssemblerResult
+		var err error
+		if spec.FromSource {
+			res, err = s.assembleWindowsFromSource(ctx, exactVersion, prefix, spec, emit)
+		} else {
+			res, err = s.assembleWindowsBinary(ctx, exactVersion, prefix, spec, emit)
+		}
+		if err != nil {
+			return nil, err
+		}
+		completed = true
+		if err := s.silo.MarkComplete(name, exactVersion); err != nil {
+			return nil, fmt.Errorf("mark complete: %w", err)
+		}
+		return res, nil
+	}
+
 	emit("deps", "Resolving dependency graph...")
 	plan, err := s.graph.GetBuildPlan(name, exactVersion, extensions, tc.Name)
 	if err != nil {

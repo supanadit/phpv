@@ -1,260 +1,320 @@
-![Logo](assets/logo.png)
+<div align="center">
 
-# phpv — The PHP Version Manager That Actually Compiles
+![phpv](assets/logo.png)
 
-[![Go Version](https://img.shields.io/github/go-mod/go-version/supanadit/phpv)](https://github.com/supanadit/phpv)
-[![License](https://img.shields.io/github/license/supanadit/phpv)](https://github.com/supanadit/phpv/blob/main/LICENSE)
+# phpv
+
+**The PHP version manager that just works.**
+
+Install any PHP version with one command — no PPAs, no Homebrew taps, no hunting for missing libraries.
+
 [![Release](https://img.shields.io/github/v/release/supanadit/phpv)](https://github.com/supanadit/phpv/releases)
+[![License](https://img.shields.io/github/license/supanadit/phpv)](LICENSE)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/supanadit/phpv)](go.mod)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20(beta)-blue)
 
-PHP has no pre-built Linux binaries. Every other major language does. phpv resolves the full transitive dependency graph — OpenSSL, libxml2, curl, zlib, oniguruma, ICU — checks what's already on your system, builds what's missing from source, then compiles PHP with the correct `--with-*` flags. `phpv install 8.4` actually works.
+</div>
+
+```bash
+phpv install 8.4      # get PHP 8.4 with 25 common extensions
+phpv use 8.4          # switch to it
+php -v                # done
+```
+
+---
+
+## Why phpv?
+
+- **Works out of the box.** One command gives you a PHP that's ready to use, with the extensions most projects need (curl, gd, intl, mbstring, openssl, pdo_mysql, zip, …).
+- **Every version, even old ones.** Runs PHP 8.x, 7.x and 5.x side by side. phpv patches older versions so they still build on modern systems.
+- **Handles the dependencies for you.** On Linux and macOS, phpv finds the libraries PHP needs, uses the ones you already have, and builds the rest from source.
+- **Switching is easy.** Pick a version per terminal, per project (`.php-version`), or globally.
+- **Extensions and tools in one place.** Add `xdebug`, `redis` or `gd`, or install Composer and WP-CLI, with a single command for the active PHP version.
+- **Versions stay separate.** Each PHP version has its own extensions, PHAR tools and Composer globals, so switching never breaks another project.
 
 ---
 
 ## Install
 
+**Linux / macOS**
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/supanadit/phpv/main/install.sh | bash
 ```
 
-Or download a binary from [releases](https://github.com/supanadit/phpv/releases):
+**Windows** (PowerShell) — ![beta](https://img.shields.io/badge/-BETA-orange)
 
-```bash
-curl -fsSL https://github.com/supanadit/phpv/releases/latest/download/phpv-linux-amd64 -o phpv
-chmod +x phpv && sudo mv phpv /usr/local/bin/
+```powershell
+irm https://raw.githubusercontent.com/supanadit/phpv/main/install.ps1 | iex
 ```
 
-From source:
+Then open a new terminal and run `phpv install 8.4`.
+
+> [!NOTE]
+> **Windows support is in beta.** By default, phpv installs official prebuilt PHP builds from [windows.php.net](https://windows.php.net). Pass `--from-source` to compile PHP from source with MSVC (including runtime source patches via phpv's built-in patch engine); `--compiler` and dependency-library source builds apply only to Linux and macOS. Please [report any issues](https://github.com/supanadit/phpv/issues).
+
+<details>
+<summary><b>Other ways to install</b></summary>
+
+**Install a specific version**
+
+```bash
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/supanadit/phpv/main/install.sh | INSTALL_VERSION=0.11.0 bash
+```
+
+```powershell
+# Windows
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/supanadit/phpv/main/install.ps1))) -Version 0.11.0
+```
+
+**Manual download.** Download the binary for your OS and architecture from [Releases](https://github.com/supanadit/phpv/releases) and put it on your `PATH`.
+
+**Build from source** (needs Go)
 
 ```bash
 git clone https://github.com/supanadit/phpv.git
 cd phpv && go build -o phpv ./app/main.go
 ```
 
+On Windows, run `.\install.ps1 -FromLocal` inside the cloned repo to build and install in one step.
+
+**What the installers do**
+
+| | Linux / macOS | Windows |
+| --- | --- | --- |
+| Binary | `~/.phpv/bin/phpv` | `%USERPROFILE%\.phpv\bin\phpv.exe` |
+| PATH | via `phpv init` in your shell config | added to the user `PATH` |
+| Shell setup | `.bashrc`, `.zshrc` or `config.fish` | PowerShell profile |
+
+If PowerShell refuses to run scripts, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` first.
+
+</details>
+
+---
+
+## Usage
+
+### Manage PHP versions
+
+```bash
+phpv install 8.4              # install
+phpv use 8.3                  # switch for this terminal only
+phpv use 8.3 --global         # switch everywhere
+phpv use system               # go back to the system PHP
+phpv versions                 # list installed versions
+phpv uninstall 8.3            # remove
+```
+
+**Per-project versions:** add a `.php-version` file and phpv switches automatically when you `cd` into the folder.
+
+```bash
+echo "8.2" > .php-version
+```
+
+### Add extensions
+
+```bash
+phpv extension add xdebug redis       # from PECL, picks a release compatible with your PHP version
+phpv extension add gd pdo_pgsql       # bundled with PHP
+phpv extension add xdebug --ini xdebug.mode=debug
+phpv extension list
+phpv extension remove xdebug
+```
+
+phpv checks that the extension actually loads before it reports success. If it needs a system library (such as `libpq-dev` for `pdo_pgsql`), phpv tells you which package to install.
+
+### Composer and other tools
+
+```bash
+phpv phar install composer            # also: pie, wp-cli, phpunit
+phpv phar update composer
+phpv phar list
+
+composer global require laravel/installer
+laravel new blog                      # global binaries just work
+```
+
+Each PHP version keeps its own Composer home, so global packages never conflict between versions.
+
+### Troubleshoot
+
+```bash
+phpv doctor                   # is my system ready?
+phpv doctor 8.4               # check the extensions for a version
+phpv install 8.4 --verbose    # see the full build output
+```
+
+### Share a build
+
+```bash
+phpv share 8.4                          # export as a portable .tar.gz
+phpv install 8.4 --from bundle.tar.gz   # install it on another machine
+```
+
+---
+
+## Platform support
+
+| Platform | Status | How PHP is installed |
+| --- | --- | --- |
+| Linux (amd64, arm64) | ✅ Stable | Built from source, uses system libraries when possible |
+| macOS (Intel, Apple Silicon) | ✅ Stable | Built from source, uses system libraries when possible |
+| Windows (x64; arm64 runs x64 builds) | 🧪 **Beta** | Official prebuilt binaries from windows.php.net (or MSVC source build with `--from-source`) |
+
+## Supported PHP versions
+
+| PHP | Default extensions | Status |
+| --- | --- | --- |
+| 8.x, 7.x | 25 | ✅ Stable |
+| 5.6 | 24 (no `opcache`) | ✅ Stable |
+| 5.2 – 5.5 | 23 (no `opcache`, `json`) | ✅ Stable |
+| 5.0 – 5.1 | 23 | 🧪 Experimental |
+| 4.x | none (choose with `--ext`) | 🧪 Experimental |
+
+<details>
+<summary><b>Default extensions</b></summary>
+
+`bcmath` `curl` `dom` `fileinfo` `filter` `gd` `iconv` `intl` `json` `mbstring` `openssl` `opcache` `pdo` `pdo_mysql` `pdo_sqlite` `phar` `session` `simplexml` `sqlite3` `tokenizer` `xml` `xmlreader` `xmlwriter` `zip` `zlib`
+
+Use `--ext a,b,c` to build exactly the extensions you list, or `--minimal` for a bare CLI build.
+
+</details>
+
+---
+
+## Advanced
+
+<details>
+<summary><b>Install flags</b></summary>
+
+| Flag | Description |
+| --- | --- |
+| `--ext <list>` | Comma-separated extension list (replaces the defaults) |
+| `--minimal` | Bare build (`--disable-all --enable-cli`) |
+| `--jobs <n>` | Number of parallel `make` jobs |
+| `--compiler <name>` | `gcc`, `clang` or `zig` (default depends on platform) |
+| `--fresh` | Rebuild from a clean prefix, keep the downloaded source |
+| `--clean` | Delete the prefix, source and build state |
+| `--force` | Reinstall even if already installed |
+| `--static` | Fully static build |
+| `--auto-deps` | Install missing system dependencies automatically |
+| `--no-system` | Build every dependency from source, ignore system packages |
+| `--from <bundle>` | Install from a bundle created by `phpv share` |
+| `--from-source` | Compile PHP from source on Windows using MSVC and `php-sdk-binary-tools` |
+| `--thread-safety <nts\|ts>` | Thread-safety mode on Windows (`nts` or `ts`, default `nts`) |
+| `--dry-run` | Show what would happen without doing it |
+| `--verbose` | Show the full build output |
+
+</details>
+
+<details>
+<summary><b>Compilers (Linux / macOS)</b></summary>
+
+phpv builds the dependencies, PHP and its extensions with one toolchain.
+
+| Compiler | Notes |
+| --- | --- |
+| `gcc` | Default on Linux |
+| `clang` | Default on macOS |
+| `zig` | Ships its own headers and libc, so old PHP (4.x, 5.x, 7.x) still compiles on modern distros |
+
+```bash
+phpv install 7.4 --compiler zig     # once
+phpv config set compiler zig        # always
+```
+
+</details>
+
+<details>
+<summary><b>How dependencies are resolved</b></summary>
+
+phpv works out which library versions each extension needs (for example OpenSSL, libxml2, curl, zlib, oniguruma and ICU) for the PHP version you're installing. Libraries already on your system are used if they meet the version requirements. Anything missing is downloaded and built once, then shared by every PHP version that needs the same version. For example, PHP 7.4 automatically gets OpenSSL 1.1.1w.
+
+</details>
+
+<details>
+<summary><b>How patching works</b></summary>
+
+Old PHP releases often don't compile with modern toolchains, so phpv applies source patches before building.
+
+- Patches live in the [`patches/`](patches/) directory of this repo and are synced to `$PHPV_ROOT/patches/` when you install. Only changed files are downloaded.
+- Because they sync at runtime, **an older phpv binary still gets new patches** without an update.
+- Patches apply with system `patch` when available on Linux/macOS, or phpv's built-in Go patch engine on Windows (`--from-source`) and patch-less systems. Set `platforms` in `flags.yaml` to scope OS-specific patches.
+- Add your own overrides in `$PHPV_ROOT/patches-local/` (same layout). Syncing never touches them.
+- If a patch fails, the build stops and names the patch file. If you're offline and haven't synced patches yet, phpv builds without patches and shows a warning.
+
+```bash
+phpv patch update             # sync now
+phpv patch status             # current revision and whether an update is available
+phpv patch list php 8.0.30    # patches that would apply
+```
+
+**Contributing a patch:** add `patches/<package>/<range>/NNN-slug.patch` (ranges look like `8.0.0-8.1.0`, `6.0.0+`, `8.0.30` or `any`) and open a PR. CI checks it against representative versions. Once it's merged, every phpv user gets it on their next install.
+
+</details>
+
+<details>
+<summary><b>Composer isolation</b></summary>
+
+When you run Composer through phpv, `COMPOSER_HOME` points to `$PHPV_ROOT/packages/php/<version>/composer/`, unless you've set it yourself. Global vendor binaries become phpv shims, so they always run on the right PHP version. Shims are refreshed automatically after `composer global …`.
+
+Packages installed in the old shared `~/.config/composer` aren't migrated. Run `composer global require <package>` again for each PHP version that needs them.
+
+</details>
+
+<details>
+<summary><b>All commands</b></summary>
+
+| Command | Description |
+| --- | --- |
+| `phpv install <ver>` | Install a PHP version |
+| `phpv rebuild <ver>` | Rebuild with different extensions (keeps dependencies) |
+| `phpv uninstall <ver>` | Remove a PHP version |
+| `phpv use <ver>` | Switch for the current shell (`--global` for everywhere) |
+| `phpv default <ver>` | Set the global default |
+| `phpv versions` | List installed versions |
+| `phpv which` | Path to the active PHP binary |
+| `phpv init <shell>` | Shell integration (bash, zsh, fish, pwsh, ksh) |
+| `phpv rehash` | Regenerate shims |
+| `phpv doctor [ver]` | System check and extension analysis |
+| `phpv update` | Update phpv itself |
+| `phpv config` | View and change settings |
+| `phpv completion <shell>` | Generate shell completion |
+| `phpv share <ver>` | Export a portable bundle |
+| `phpv extension list\|available\|add\|remove\|pecl` | Manage extensions |
+| `phpv phar install\|list\|update\|which` | Manage PHAR tools |
+| `phpv pecl install\|list\|uninstall` | Use PECL directly (always takes the latest release) |
+| `phpv patch update\|fetch\|status\|list` | Manage source patches |
+
+</details>
+
 ---
 
 ## Uninstall
+
+**Linux / macOS**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/supanadit/phpv/main/uninstall.sh | bash
 ```
 
-To skip the confirmation prompt:
+**Windows** (PowerShell) — ![beta](https://img.shields.io/badge/-BETA-orange)
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/supanadit/phpv/main/uninstall.sh | bash -s -- --yes
+```powershell
+irm https://raw.githubusercontent.com/supanadit/phpv/main/uninstall.ps1 | iex
 ```
 
-This removes the `$PHPV_ROOT` directory (default `~/.phpv`) and removes the `phpv init` line from your shell config files (`.bashrc`, `.zshrc`, `config.fish`, etc.).
-
----
-
-## Quick Start
-
-```bash
-# Initialize your shell (add to ~/.bashrc, ~/.zshrc, or fish config)
-eval "$(phpv init bash)"
-
-# Install PHP — sensible defaults, deps auto-resolved, built from source if needed
-phpv install 8.4                              # 25 default extensions, works out of the box
-phpv install 7.4                              # Same defaults, auto-bundles OpenSSL 1.1.1w
-
-# Customize
-phpv install 8.4 --ext openssl,curl,apcu     # Build exactly this list (no defaults)
-phpv install 8.4 --minimal                    # Bare build (--disable-all --enable-cli only)
-phpv install 8.4 --jobs 4                     # Parallel make with 4 jobs
-phpv install 7.4 --compiler zig               # Build with zig's clang instead of the system compiler
-phpv install 8.4 --fresh                      # Clean rebuild (delete prefix, keep cached source)
-phpv install 8.4 --verbose                    # See full build output
-
-# Switch versions (per-shell, ephemeral — requires `phpv init`)
-phpv use 8.3                                  # Current shell only, never touches the global default
-phpv use system                               # Per-shell: stop pinning a version (falls back to default/system)
-phpv use 8.3 --global                         # Global default
-phpv use system --global                      # Use system PHP as the global default
-phpv default 8.3                              # Set global default
-phpv versions                                 # List installed
-phpv which                                    # Path to current PHP
-
-# Per-project version via .php-version
-echo "7.2" > .php-version                     # Auto-switch on cd
-
-# List available extensions for any PHP version
-phpv extension list
-
-# Manage PHAR tools (per-version — each PHP version has its own phars)
-phpv phar install composer                    # Install into the active PHP version
-phpv phar install composer --version 8.4      # Install into a specific PHP version
-phpv phar install pie                         # Install PIE
-phpv phar install wp-cli                      # Install WP-CLI
-phpv phar update composer                     # Update to latest
-phpv phar list                                # List for active PHP version
-phpv phar which composer                      # Show phar path
-
-# Composer globals are scoped per PHP version (see "Composer isolation" below)
-composer global require laravel/installer     # Installs into the active version's composer home
-laravel new blog                              # Global bins are shimmed like php itself
-
-# Extensions — one entry point for bundled + PECL
-phpv extension add xdebug                    # PECL: resolves the release matching your PHP, builds, verifies it loads
-phpv extension add xdebug --ini xdebug.mode=debug
-phpv extension add gd pdo_pgsql              # bundled: built from the PHP source tree
-phpv extension add xdebug --dry-run          # show which release would be installed
-phpv extension remove xdebug
-
-# Low-level PECL access (name resolves latest; no compatibility picking)
-phpv pecl install /path/to/ext-1.0.0.tgz
-phpv pecl list
-phpv pecl uninstall ext
-
-# Manage the runtime patch tree
-phpv patch update                             # Sync patches from phpv's main branch (delta download)
-phpv patch fetch 7.4                          # Same, scoped to PHP 7.4 patches only
-phpv patch status                             # Revision, check time, update availability
-phpv patch list php 8.0.30                    # Patches that would apply for a version
-
-# Diagnose issues
-phpv doctor                                   # System readiness check
-phpv doctor 8.4                               # Extension analysis for PHP 8.4
-phpv install 8.4 --fresh --verbose
-
-# Export and import PHP builds
-phpv share 8.4                                # Export as portable tar.gz bundle
-phpv install 8.4 --from bundle.tar.gz         # Install from bundle
-
-
-# Uninstall
-phpv uninstall 8.3
-
-# Shell completion
-phpv completion bash                          # Generate shell completion
-```
-
----
-
-Each PHP version gets its own isolated install prefix and phar directory — no conflicts between versions. Dependency versions are resolved per-extension per-PHP-version from the extension graph, so PHP 8.2+ now get the same deterministic dep resolution as 7.x/8.0/8.1. Dependencies are keyed by `(name, version)` and shared across PHP versions that pin the same version — build once, reuse everywhere.
-
-### Composer isolation
-
-When composer runs through its shim, phpv scopes `COMPOSER_HOME` to the active PHP version (`$PHPV_ROOT/packages/php/<version>/composer/`), unless you set `COMPOSER_HOME` yourself. `composer global require` therefore installs into the active version — no cross-version platform checks or silent downgrades when you switch with `phpv use`. Global vendor binaries are shimmed into `$PHPV_ROOT/bin` and resolved per-execution like every other shim, and a successful `composer global ...` command rehashes automatically. Non-PHP bins and name collisions with built-in shims/phars are skipped, and shims for removed global packages are pruned on the next rehash.
-
-**Migration note:** packages previously installed into the shared `~/.config/composer` home are not migrated. Re-run `composer global require <package>` once per PHP version that needs it.
-
-### Extension installation
-
-`phpv extension add` is the single entry point. Extensions known to phpv's dependency graph (gd, pdo_pgsql, bz2, ...) build from the PHP source tree as before. Anything else — xdebug, redis, apcu, ... — is fetched from pecl.php.net with **PHP-version-aware release selection**: the newest stable release whose published PHP dependency range admits the target version (e.g. xdebug 3.x on PHP 8, xdebug 2.x on PHP 7.4). Zend extensions are handled automatically: phpv writes the correct `zend_extension=`/`extension=` directive, verifies the module actually loads via `php -m`, flips the directive once if needed, and fails with PHP's own error when neither form loads.
-
-Use `--ini key=value` (repeatable) to append INI settings after install — e.g. `phpv extension add xdebug --ini xdebug.mode=debug`. `--dry-run` resolves and prints the would-be release without building. `phpv pecl install <name>` still works for the raw "latest release" behavior.
-
-phpv only downloads and extracts what it will actually compile. System packages that satisfy the required version constraints are used directly (no source download), build tools come from the system, and the download phase shows per-package progress. System dev-libraries for extensions are checked automatically and recommended before building — e.g. `phpv extension add pdo_pgsql` prompts to install `postgresql-libs` (Arch), `libpq-dev` (Debian/Alpine), or `postgresql-devel` (Fedora).
-
----
-
-## How patching works
-
-Old PHP versions do not always compile on modern toolchains, so phpv applies source patches before building. Patches are **runtime data, never shipped inside the binary**:
-
-- The publication source is the [`patches/` directory](patches/) in the phpv repository, pushed to `main`. Each entry is a plain unified diff (`patches/<package>/<range>/<ordinal>-<slug>.patch`) plus an optional `flags.yaml` build-flag manifest. Range directories are filesystem-safe: `8.0.0-8.1.0` (8.0.0 inclusive to 8.1.0 exclusive), `6.0.0+` (open-ended), a bare version (exact), or `any`.
-- On every install (and `phpv patch update`), phpv delta-syncs that tree into `$PHPV_ROOT/patches/` — only new or changed files are downloaded, remote deletions are applied, and an interrupted sync resumes cheaply. Install-time checks are skipped while inside a stale-lease window (6h by default, override with `PHPV_PATCH_LEASE`), so back-to-back installs make no extra network calls.
-- Because patches sync at runtime, **an outdated phpv binary still receives newly published patches** — patch fixes ship without a phpv release.
-- Your own overrides go in `$PHPV_ROOT/patches-local/` (same layout). They shadow the synced tree per directory and are never touched by sync.
-- If a patch fails to apply, the build stops and names the failing patch file. If no synced tree exists (cold machine, first run offline), the build proceeds **unpatched with a warning** rather than failing.
-
-### Adding a patch
-
-1. Fork the repo, add a unified diff under `patches/<package>/<range>/NNN-slug.patch` (and/or a `flags.yaml`), and open a PR. CI dry-run-validates patches against representative versions of each range.
-2. Once merged to `main`, every running phpv picks it up on its next install or `phpv patch update`.
-3. For an instant local fix (or to test before the PR lands), drop the file into `$PHPV_ROOT/patches-local/` under the same layout.
-
----
-
-## Commands Reference
-
-| Command | Description |
-| --------- | ------------- |
-| `phpv install <ver>` | Install a PHP version with default extensions |
-| `phpv rebuild <ver>` | Rebuild PHP with different extensions (keeps deps) |
-| `phpv uninstall <ver>` | Remove an installed PHP version |
-| `phpv use <ver>` | Switch PHP version for current shell (ephemeral; `--global` for global) |
-| `phpv default <ver>` | Set global default PHP version |
-| `phpv versions` | List installed PHP versions |
-| `phpv which` | Show path to current PHP binary |
-| `phpv init <shell>` | Generate shell integration (bash/zsh/fish/pwsh/ksh) |
-| `phpv rehash` | Regenerate all shims |
-| `phpv doctor [ver]` | System readiness check + extension analysis |
-| `phpv update` | Self-update phpv |
-| `phpv config` | View and manage configuration |
-| `phpv completion <shell>` | Generate shell completion |
-| `phpv share <ver>` | Export PHP as portable bundle |
-| `phpv extension list [ver]` | List installed extensions |
-| `phpv extension available [ver]` | List extensions available for a PHP version |
-| `phpv extension add <name>...` | Install extensions into the active version (`--version` to target one) |
-| `phpv extension remove <name>...` | Remove extensions from the active version (`--version` to target one) |
-| `phpv extension pecl [ver]` | List installed PECL extensions for a PHP version |
-| `phpv phar install <name> [ver]` | Install a PHAR tool (composer/pie/wp-cli/phpunit) |
-| `phpv phar list [ver]` | List installed PHAR tools |
-| `phpv phar update <name> [ver]` | Update a PHAR tool |
-| `phpv phar which <name>` | Show path to a PHAR tool |
-| `phpv pecl install <name|archive> [ver]` | Install a PECL extension |
-| `phpv pecl list [ver]` | List installed PECL extensions |
-| `phpv pecl uninstall <name> [ver]` | Remove a PECL extension |
-
-### Install Flags
-
-| Flag | Description |
-| ------ | ------------- |
-| `--ext <list>` | Comma-separated extension list (replaces defaults) |
-| `--minimal` | Bare build (--disable-all --enable-cli only) |
-| `--fresh` | Delete prefix, keep cached source |
-| `--clean` | Delete prefix + source + state |
-| `--force` | Force reinstall even if already installed |
-| `--static` | Fully static build |
-| `--compiler <name>` | C compiler: gcc, clang or zig (default: platform) |
-| `--jobs <n>` | Parallel make jobs |
-| `--verbose` | Show full build output |
-| `--auto-deps` | Auto-install system dependencies |
-| `--no-system` | Build all deps from source, skip system packages |
-| `--dry-run` | Show what would be done without doing it |
-| `--from <bundle>` | Install from a bundle file |
-
-### Compilers
-
-The whole build — dependencies, PHP itself and shared extensions — is compiled with one
-selected toolchain (`CC`/`CXX` are pinned for every subprocess phpv spawns).
-
-| Compiler | Notes |
-| -------- | ----- |
-| `gcc` | Default on Linux |
-| `clang` | Default on macOS |
-| `zig` | Drives `zig cc` / `zig c++`, which ship their own headers and libc shims, so old PHP (4.x, 5.x, 7.x) still compiles on modern distros where the system toolchain no longer does |
-
-```bash
-phpv install 7.4 --compiler zig              # One-off
-phpv config set compiler zig                 # Persistent default for every build
-```
-
----
-
-## Supported PHP Versions
-
-| PHP | Default extensions | Notes |
-| ----- | -------------------- | ------- |
-| 8.x | 25 | Full default set |
-| 7.0+ | 25 | Full default set |
-| 5.6 | 24 | `opcache` skipped (requires PHP 7.0+) |
-| 5.2–5.5 | 23 | `opcache` + `json` skipped |
-| 5.0–5.1 | 23 | Same as 5.2 ( Experimental ) |
-| 4.x | 0 | Use `--ext` to pick extensions ( Experimental ) |
-
-Default extensions: `bcmath`, `curl`, `dom`, `fileinfo`, `filter`, `gd`, `iconv`, `intl`, `json`, `mbstring`, `openssl`, `opcache`, `pdo`, `pdo_mysql`, `pdo_sqlite`, `phar`, `session`, `simplexml`, `sqlite3`, `tokenizer`, `xml`, `xmlreader`, `xmlwriter`, `zip`, `zlib`
-
-Use `--minimal` for a bare build (`--disable-all --enable-cli` only), or `--ext` to specify your own list.
+This removes `~/.phpv` (`%USERPROFILE%\.phpv` on Windows), the shell integration and, on Windows, the `PATH` entry. To skip the confirmation prompt, add `--yes` on Linux/macOS (`| bash -s -- --yes`) or `-Yes` on Windows (`& ([scriptblock]::Create((irm <url>))) -Yes`).
 
 ---
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, architecture, and commit conventions.
+Bug reports, patches for old PHP versions, and Windows feedback are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
+If phpv saves you time, please give it a ⭐. It helps other PHP developers find it.
 
 ## License
 
-[MIT](LICENSE) — Copyright (c) 2025 Supan Adit Pratama
+[MIT](LICENSE) © 2025 Supan Adit Pratama

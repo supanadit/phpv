@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -46,13 +47,16 @@ type patchRoot struct {
 // Repository is the file-based patch repository.
 type PatchRepository struct {
 	roots []patchRoot
+	// goos is the platform used to evaluate flags.yaml `platforms`
+	// restrictions (defaults to runtime.GOOS).
+	goos string
 }
 
 // NewRepository creates a patch repository reading patches from
 // the given on-disk trees in precedence order: localRoot (user-local)
 // shadows syncedRoot per directory. Missing roots are simply empty.
 func NewPatchRepository(syncedRoot, localRoot string, opts ...PatchOption) *PatchRepository {
-	r := &PatchRepository{}
+	r := &PatchRepository{goos: runtime.GOOS}
 	for _, o := range opts {
 		o(r)
 	}
@@ -68,6 +72,16 @@ func NewPatchRepository(syncedRoot, localRoot string, opts ...PatchOption) *Patc
 
 // Option customizes the repository.
 type PatchOption func(*PatchRepository)
+
+// WithGOOS overrides the platform used to evaluate `platforms`
+// restrictions in flags.yaml manifests (tests, cross-platform listing).
+func WithGOOS(goos string) PatchOption {
+	return func(r *PatchRepository) {
+		if goos != "" {
+			r.goos = goos
+		}
+	}
+}
 
 // PatchEntry is one selected patch-tree directory: its patch files (in
 // application order), optional flags manifest, and the source tree it
@@ -96,7 +110,7 @@ func (r *PatchRepository) EntriesFor(name string, version string) []PatchEntry {
 	}
 	entries := make([]PatchEntry, 0, len(owned))
 	for _, e := range owned {
-		if !entryMatches(e, version) {
+		if !entryMatches(e, version) || !e.Manifest.AppliesTo(r.goos) {
 			continue
 		}
 		entries = append(entries, e)

@@ -279,12 +279,65 @@ func TestApplyOrdinalOrder(t *testing.T) {
 
 func TestMissingPatchToolPreflight(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // empty PATH: no `patch` binary
+	// Auto mode falls back to the built-in engine: no error.
+	t.Setenv(repository.PatchEngineEnv, "")
+	if err := repository.PreflightPatchTool(); err != nil {
+		t.Fatalf("auto engine must not require the patch tool: %v", err)
+	}
+	// Forcing the system engine without the tool fails with a hint.
+	t.Setenv(repository.PatchEngineEnv, "system")
 	err := repository.PreflightPatchTool()
 	if err == nil {
 		t.Skip("patch binary still reachable; environment does not honor empty PATH")
 	}
 	if !strings.Contains(err.Error(), "patch") || !strings.Contains(err.Error(), "install") {
 		t.Errorf("preflight error %q lacks tool name and install hint", err)
+	}
+}
+
+func TestBuiltinEngineWithoutPatchTool(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv(repository.PatchEngineEnv, "")
+	root := writeSource(t, true, "hello\n")
+	patch := filepath.Join(t.TempDir(), "0001-test.patch")
+	if err := os.WriteFile(patch, []byte(samplePatch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.ApplyPatches(repository.PatchSet{Pkg: "php", Version: "8.0.30", RangeDir: "any", Files: []string{patch}, SourceDir: root}); err != nil {
+		t.Fatalf("built-in engine: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(root, "pkg-1.2.3", "hello.txt"))
+	if string(data) != "world\n" {
+		t.Errorf("content = %q, want patched", data)
+	}
+}
+
+func TestPlatformsManifestFiltersEntries(t *testing.T) {
+	root := t.TempDir()
+	unixOnly := filepath.Join(root, "php", "8.0.0-8.1.0")
+	everywhere := filepath.Join(root, "php", "any")
+	for _, d := range []string{unixOnly, everywhere} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(unixOnly, PatchFlagsFileName), []byte("platforms: [linux, darwin]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unixOnly, "0001-unix.patch"), []byte(samplePatch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(everywhere, "0002-security.patch"), []byte(samplePatch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	count := func(goos string) int {
+		return len(NewPatchRepository(root, "", WithGOOS(goos)).EntriesFor("php", "8.0.30"))
+	}
+	if got := count("linux"); got != 2 {
+		t.Errorf("linux entries = %d, want 2", got)
+	}
+	if got := count("windows"); got != 1 {
+		t.Errorf("windows entries = %d, want 1 (platform-neutral only)", got)
 	}
 }
 

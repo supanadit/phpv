@@ -19,9 +19,12 @@ patches/<package>/<range-directory>/flags.yaml       (optional)
   - `6.0.0+` — 6.0.0 and everything above
   - `6.9.7` — exactly 6.9.7
   - `any` — every version of the package
-- Patch files are **unified diffs** applied with `patch -p1` against the
-  package's extracted source root. Ordinals (NNN-) define application order.
-- `flags.yaml` optionally declares `extraCFlags` and `configureFlags`;
+- Patch files are **unified diffs** applied (`-p1`) against the
+  package's extracted source root (using `patch` on Linux/macOS when
+  available, or phpv's built-in Go engine on Windows and patch-less
+  systems). Ordinals (NNN-) define application order.
+- `flags.yaml` optionally declares `extraCFlags`, `configureFlags`, and
+  `platforms` (`linux`, `darwin`, `windows` — omit for every platform);
   placeholders `{{prefix}}`, `{{source}}`, `{{dep:NAME}}` are resolved by
   the assembler at build time. A directory with only `flags.yaml` is valid.
 

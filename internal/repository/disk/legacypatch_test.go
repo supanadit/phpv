@@ -7,7 +7,7 @@ import "testing"
 // `patch` fail the whole build (PHP 5.0/5.1 once received the 5.6 curl
 // configure hunk); an under-broad one leaves old toolchains broken.
 func TestLegacyPatchRanges(t *testing.T) {
-	repo := NewPatchRepository(repoPatchesDir(t), "")
+	repo := NewPatchRepository(repoPatchesDir(t), "", WithGOOS("linux"))
 
 	cases := []struct {
 		pkg, version, want string

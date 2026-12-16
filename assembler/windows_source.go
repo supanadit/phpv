@@ -133,6 +133,21 @@ func (s *Service) assembleWindowsFromSource(ctx context.Context, exactVersion, p
 	}
 	srcRoot := filepath.Dir(buildconf)
 
+	// Apply the same runtime patch tree used on Linux/macOS (security
+	// backports, source fixes). Directories restricted via flags.yaml
+	// `platforms` to linux/darwin are filtered out by the repository;
+	// patch files are applied with the built-in Go engine (Windows has no
+	// `patch` tool). Unix-only flags (extraCFlags/configureFlags) are not
+	// meaningful for MSVC's configure.js and are ignored here.
+	prepared, err := s.patcher.Prepare("php", exactVersion, srcExtractDir)
+	if err != nil {
+		emit("error", fmt.Sprintf("Patch failed for php: %v", err))
+		return nil, err
+	}
+	if len(prepared.Applied) > 0 {
+		emit("patch", fmt.Sprintf("Applied %d patch(es) to php: %s", len(prepared.Applied), strings.Join(prepared.Applied, ", ")))
+	}
+
 	parts := strings.Split(exactVersion, ".")
 	branch := exactVersion
 	if len(parts) >= 2 {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -30,22 +31,49 @@ func ApplyPatches(set PatchSet) error {
 	return nil
 }
 
-// PreflightPatchTool verifies the system `patch` binary is available,
-// with an actionable per-distro install hint when it is not.
+// PreflightPatchTool verifies that a patch engine is usable. The built-in
+// Go engine is always available, so this only fails when the system tool
+// is explicitly forced (PHPV_PATCH_ENGINE=system) but missing.
 func PreflightPatchTool() error {
+	if os.Getenv(PatchEngineEnv) != "system" {
+		return nil
+	}
 	if _, err := exec.LookPath("patch"); err == nil {
 		return nil
 	}
-	return fmt.Errorf("the 'patch' tool is required to apply source patches but was not found in PATH; install it with e.g. 'sudo dnf install patch', 'sudo apt install patch', or 'sudo pacman -S patch'")
+	return fmt.Errorf("%s=system but the 'patch' tool was not found in PATH; install it with e.g. 'sudo dnf install patch', 'sudo apt install patch', or 'sudo pacman -S patch', or unset %s to use the built-in engine", PatchEngineEnv, PatchEngineEnv)
 }
 
-// ApplyPatchFile applies one unified diff with `patch -p1 --forward -d
-// <root> -i <file>`. Already-applied patches (patch reports them and
-// skips under --forward) are tolerated; any other failure is loud.
+// useSystemPatch decides which engine applies patches: the system
+// `patch` tool on Linux/macOS when present (historical behaviour), the
+// built-in Go engine on Windows or when `patch` is missing.
+func useSystemPatch() bool {
+	switch strings.ToLower(os.Getenv(PatchEngineEnv)) {
+	case "builtin":
+		return false
+	case "system":
+		return true
+	}
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	_, err := exec.LookPath("patch")
+	return err == nil
+}
+
+// ApplyPatchFile applies one unified diff (-p1, --forward semantics)
+// against the resolved source root. Already-applied patches are
+// tolerated; any other failure is loud.
 func ApplyPatchFile(patchFile, sourceDir string) error {
 	root, err := ResolveSourceRoot(patchFile, sourceDir)
 	if err != nil {
 		return err
+	}
+	if !useSystemPatch() {
+		if err := applyBuiltin(patchFile, root); err != nil {
+			return fmt.Errorf("applying patch failed (source root %s):\n%w", root, err)
+		}
+		return nil
 	}
 	cmd := exec.Command("patch", "-p1", "--forward", "-d", root, "-i", patchFile)
 	out, err := cmd.CombinedOutput()

@@ -22,6 +22,26 @@ type PreparedPatches struct {
 type PatchManifest struct {
 	ExtraCFlags    []string `yaml:"extraCFlags"`
 	ConfigureFlags []string `yaml:"configureFlags"`
+	// Platforms restricts the directory to the listed operating systems
+	// (GOOS names: "linux", "darwin", "windows"). Empty means every
+	// platform. Toolchain workarounds (configure, bison, gcc quirks)
+	// should list linux/darwin; source fixes such as security backports
+	// usually leave it empty so they apply everywhere.
+	Platforms []string `yaml:"platforms"`
+}
+
+// AppliesTo reports whether the manifest admits the given GOOS. A nil
+// manifest or an empty platform list admits every platform.
+func (m *PatchManifest) AppliesTo(goos string) bool {
+	if m == nil || len(m.Platforms) == 0 {
+		return true
+	}
+	for _, p := range m.Platforms {
+		if p == goos {
+			return true
+		}
+	}
+	return false
 }
 
 // PatchEntry is one selected patch-tree directory.

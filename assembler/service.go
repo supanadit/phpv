@@ -477,6 +477,56 @@ func (s *Service) Assemble(ctx context.Context, spec AssembleSpec) (*AssemblerRe
 			}, macosLdFlags...)
 		}
 		env = setEnvVar(env, "LDFLAGS", existingLdFlags+" "+strings.Join(macosLdFlags, " "))
+
+		// PHP 5.0's config.guess predates Apple Silicon and reports
+		// "-apple-darwin24.x" with no CPU part on arm64 macOS, which its
+		// config.sub rejects. Give the old configure a known triplet.
+		if vsn.CompareVersions(exactVersion, "5.1.0") < 0 {
+			triplet := "x86_64-apple-darwin24"
+			if runtime.GOARCH == "arm64" {
+				triplet = "arm-apple-darwin24"
+			}
+			configureFlags = append(configureFlags, "--build="+triplet, "--host="+triplet)
+		}
+
+		// PHP <4.3's ext/standard/dns.c uses legacy BIND 8 HEADER/QFIXEDSZ
+		// macros hidden on modern macOS SDKs unless BIND_8_COMPAT is defined.
+		if vsn.CompareVersions(exactVersion, "4.3.0") < 0 {
+			existingCFlags := ""
+			for _, e := range env {
+				if strings.HasPrefix(e, "CFLAGS=") {
+					existingCFlags = strings.TrimPrefix(e, "CFLAGS=")
+					break
+				}
+			}
+			if existingCFlags != "" {
+				env = setEnvVar(env, "CFLAGS", existingCFlags+" -DBIND_8_COMPAT")
+			} else {
+				env = setEnvVar(env, "CFLAGS", "-DBIND_8_COMPAT")
+			}
+		}
+
+		// PHP 4.3's configure omits EXPANDED_* path macros in build-defs.h on
+		// modern macOS arm64; provide defaults so main/main.c compiles.
+		if vsn.CompareVersions(exactVersion, "4.3.0") >= 0 && vsn.CompareVersions(exactVersion, "5.0.0") < 0 {
+			existingCFlags := ""
+			for _, e := range env {
+				if strings.HasPrefix(e, "CFLAGS=") {
+					existingCFlags = strings.TrimPrefix(e, "CFLAGS=")
+					break
+				}
+			}
+			pathDefs := strings.Join([]string{
+				`-DPHP_BINDIR=\"` + filepath.Join(prefix, "bin") + `\"`,
+				`-DPHP_LIBDIR=\"` + filepath.Join(prefix, "lib") + `\"`,
+				`-DPHP_DATADIR=\"` + filepath.Join(prefix, "share", "php") + `\"`,
+			}, " ")
+			if existingCFlags != "" {
+				env = setEnvVar(env, "CFLAGS", existingCFlags+" "+pathDefs)
+			} else {
+				env = setEnvVar(env, "CFLAGS", pathDefs)
+			}
+		}
 	}
 
 	emit("configure", fmt.Sprintf("Configuring %s...", name))
@@ -2053,7 +2103,6 @@ func (s *Service) resolveDependencyFlags(name, phpVersion string, flags []string
 				{"--with-jpeg-dir", "jpeg-turbo"},
 				{"--with-freetype-dir", "freetype"},
 				{"--with-webp-dir", "webp"},
-				{"--with-xpm-dir", "libxpm"},
 			} {
 				prefix := filepath.Join("/opt/homebrew/opt", lib.dir)
 				if fi, err := os.Stat(prefix); err == nil && fi.IsDir() {

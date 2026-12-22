@@ -99,7 +99,7 @@ jobs:
             libgd-dev libonig-dev libzip-dev libicu-dev \
             libcurl4-openssl-dev libpng-dev libjpeg-dev \
             libwebp-dev libxpm-dev libfreetype6-dev \
-            libmariadb-dev gettext
+            libmariadb-dev libmariadb-dev-compat gettext
 
       - name: Set up PKG_CONFIG_PATH (Linux)
         if: matrix.os.name == 'Linux'
@@ -181,11 +181,20 @@ jobs:
               sudo ln -sf "$src" "/usr/lib/$lib.so"
             fi
           done
+          if ! command -v mysql_config >/dev/null 2>&1 && command -v mariadb_config >/dev/null 2>&1; then
+            sudo ln -sf "$(command -v mariadb_config)" /usr/local/bin/mysql_config
+          fi
 
       - name: Install PHP ${{ matrix.php.version }}
         run: |
           eval "$($PHPV_ROOT/bin/phpv init bash)"
-          phpv install ${{ matrix.php.version }}
+          if ! phpv install ${{ matrix.php.version }}; then
+            for f in $(find "$PHPV_ROOT" -name config.log -maxdepth 5 2>/dev/null); do
+              echo "=== $f (last 100 lines) ==="
+              tail -n 100 "$f"
+            done
+            exit 1
+          fi
 
       - name: Verify PHP ${{ matrix.php.version }}
         run: |
@@ -296,5 +305,5 @@ jobs:
           $ver = php -v | Out-String
           Write-Host $ver
           if ($ver -notmatch "PHP ${{ matrix.php }}\.") { throw "Unexpected php -v output: $ver" }
-          if ("${{ matrix.thread_safety }}" -eq "nts" -and $ver -notmatch "\(NTS ") { throw "Expected NTS build" }
-          if ("${{ matrix.thread_safety }}" -eq "ts" -and $ver -match "\(NTS ") { throw "Expected TS build" }
+          if ("${{ matrix.thread_safety }}" -eq "nts" -and $ver -notmatch "\(\s*NTS ") { throw "Expected NTS build" }
+          if ("${{ matrix.thread_safety }}" -eq "ts" -and $ver -match "\(\s*NTS ") { throw "Expected TS build" }

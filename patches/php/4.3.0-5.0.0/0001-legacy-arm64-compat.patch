@@ -5,7 +5,7 @@ Old PHP 4.3/4.4 configure omits SIZEOF_INT on arm64 and fails to substitute
 EXPANDED_* paths into build-defs.h. Define php_int32 on LP64 and provide
 empty defaults for the path macros so the tree compiles.
 ---
---- a/php-4.4.9/ext/standard/basic_functions.h
+--- a/ext/standard/basic_functions.h
 +++ b/ext/standard/basic_functions.h
 @@ -114,7 +114,7 @@
  
@@ -16,7 +16,7 @@ empty defaults for the path macros so the tree compiles.
  /* Most 32-bit and 64-bit systems have 32-bit ints */
  typedef unsigned int php_uint32;
  typedef signed int php_int32;
---- a/php-4.4.9/ext/standard/dl.c
+--- a/ext/standard/dl.c
 +++ b/ext/standard/dl.c
 @@ -103,6 +103,9 @@
  	zend_module_entry *(*get_module)(void);
@@ -28,7 +28,7 @@ empty defaults for the path macros so the tree compiles.
  
  	if (type==MODULE_PERSISTENT) {
  		/* Use the configuration hash directly, the INI mechanism is not yet initialized */
---- a/php-4.4.9/ext/standard/info.c
+--- a/ext/standard/info.c
 +++ b/ext/standard/info.c
 @@ -20,6 +20,13 @@
  

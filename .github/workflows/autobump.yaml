@@ -55,6 +55,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Capture the matrix BEFORE -apply mutates the registry so it lists
+          # the minors that actually changed rather than "[]".
+          MATRIX=$(go run ./tools/bump -matrix)
           # -apply exits 0 and edits nothing when upstream has nothing new.
           go run ./tools/bump -apply | tee bump.log
           if git diff --quiet; then
@@ -63,7 +66,7 @@ jobs:
             exit 0
           fi
           echo "changed=true" >> $GITHUB_OUTPUT
-          echo "matrix=$(go run ./tools/bump -matrix)" >> $GITHUB_OUTPUT
+          echo "matrix=$MATRIX" >> $GITHUB_OUTPUT
           echo "summary<<EOF" >> $GITHUB_OUTPUT
           cat bump.log >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT

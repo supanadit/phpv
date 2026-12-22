@@ -64,10 +64,11 @@ func main() {
 	changed := changed(state, upstream)
 	changes := diff(state, upstream)
 	if len(changes) == 0 {
-		fmt.Println("registry is up to date")
 		if *matrix {
 			fmt.Println("[]")
+			return
 		}
+		fmt.Println("registry is up to date")
 		return
 	}
 	if *matrix {

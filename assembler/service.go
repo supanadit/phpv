@@ -456,7 +456,32 @@ func (s *Service) Assemble(ctx context.Context, spec AssembleSpec) (*AssemblerRe
 	// extension compiles C++ objects. Newer PHP includes it. Add it to LIBS
 	// so it lands after the objects (LDFLAGS would be dropped by --as-needed).
 	if runtime.GOOS == "linux" && name == "php" && vsn.CompareVersions(exactVersion, "5.4.0") < 0 {
-		env = setEnvVar(env, "LIBS", strings.TrimSpace(os.Getenv("LIBS")+" -lstdc++"))
+		libs := strings.TrimSpace(os.Getenv("LIBS") + " -lstdc++")
+		// PHP 5.1's generated link line omits -lmysqlclient for ext/pdo_mysql
+		// even though PHP 5.2 includes it against the same --with-pdo-mysql=/usr.
+		if vsn.CompareVersions(exactVersion, "5.1.0") >= 0 && vsn.CompareVersions(exactVersion, "5.2.0") < 0 {
+			libs += " -lmysqlclient"
+		}
+		env = setEnvVar(env, "LIBS", libs)
+	}
+
+	// PHP 5.0-5.2 define tentative globals across translation units (e.g.
+	// yytext in both Zend scanners, le_curl* in ext/curl). GCC 10+ and modern
+	// Clang default to -fno-common, which fails the final link. (PHP 4 already
+	// receives -fcommon from its compiler standard rule.)
+	if name == "php" && vsn.CompareVersions(exactVersion, "5.0.0") >= 0 && vsn.CompareVersions(exactVersion, "5.3.0") < 0 {
+		existingCFlags := ""
+		for _, e := range env {
+			if strings.HasPrefix(e, "CFLAGS=") {
+				existingCFlags = strings.TrimPrefix(e, "CFLAGS=")
+				break
+			}
+		}
+		if existingCFlags != "" {
+			env = setEnvVar(env, "CFLAGS", existingCFlags+" -fcommon")
+		} else {
+			env = setEnvVar(env, "CFLAGS", "-fcommon")
+		}
 	}
 
 	if runtime.GOOS == "darwin" && name == "php" {

@@ -126,9 +126,19 @@ jobs:
             .github/workflows/test.yaml \
             $(find patches -type f | sort) \
             | shasum -a 256 | cut -d' ' -f1)
+          # Separate key for compiled dependencies so edits to test.yaml or
+          # patches/php/ do not force a ~16m dep rebuild on macOS.
+          DEP_HASH=$(cat \
+            internal/repository/memory/*.go \
+            internal/repository/disk/*.go \
+            assembler/service.go \
+            go.mod \
+            go.sum \
+            $(find patches -type f -not -path 'patches/php/*' | sort) \
+            | shasum -a 256 | cut -d' ' -f1)
           echo "key=phpv-caches-${{ matrix.os.name }}-${{ matrix.php.version }}-$HASH" >> $GITHUB_OUTPUT
           echo "restore-key=phpv-caches-${{ matrix.os.name }}-${{ matrix.php.version }}-" >> $GITHUB_OUTPUT
-          echo "pkg-key=phpv-packages-${{ matrix.os.name }}-${{ matrix.php.version }}-$HASH" >> $GITHUB_OUTPUT
+          echo "pkg-key=phpv-packages-${{ matrix.os.name }}-${{ matrix.php.version }}-$DEP_HASH" >> $GITHUB_OUTPUT
 
       - name: Cache downloaded archives
         id: cache-phpv

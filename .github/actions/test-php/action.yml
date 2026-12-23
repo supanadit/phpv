@@ -69,11 +69,11 @@ runs:
           app/main.go \
           go.mod \
           go.sum \
-          .github/workflows/test.yaml \
+          .github/actions/test-php/action.yml \
           $(find patches -type f | sort) \
           | shasum -a 256 | cut -d' ' -f1)
-        # Separate key for compiled dependencies so edits to test.yaml or
-        # patches/php/ do not force a ~16m dep rebuild on macOS.
+        # Separate key for compiled dependencies so edits to workflows,
+        # action.yml, or patches/php/ do not force a ~16m dep rebuild on macOS.
         DEP_HASH=$(cat \
           internal/repository/memory/*.go \
           internal/repository/disk/*.go \

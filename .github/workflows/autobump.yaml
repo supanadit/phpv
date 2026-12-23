@@ -7,7 +7,7 @@ name: Autobump PHP
 # with a `bump-failed` label for someone to look at.
 #
 # Note: commits/merges made with GITHUB_TOKEN do not trigger other workflows
-# (GitHub's recursion guard), so the post-merge test.yaml run does NOT happen
+# (GitHub's recursion guard), so the post-merge test-linux.yaml run does NOT happen
 # for these merges. That is fine: the `compile` job above is the gate, and
 # release.yaml still fires on the `release: published` event.
 

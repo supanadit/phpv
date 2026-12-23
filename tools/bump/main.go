@@ -2,7 +2,7 @@
 // by .github/workflows/autobump.yaml, never by hand.
 //
 //	go run ./tools/bump -check            # exit 1 if upstream has versions phpv lacks
-//	go run ./tools/bump -apply            # edit registry_other.go, registry_test.go, test.yaml
+//	go run ./tools/bump -apply            # edit registry_other.go, registry_test.go, test-linux.yaml
 //
 // -apply is idempotent: applying the same upstream state twice is a no-op.
 package main
@@ -31,7 +31,7 @@ const (
 var (
 	registryFile = "internal/repository/memory/registry_other.go"
 	testFile     = "internal/repository/memory/registry_test.go"
-	workflowFile = ".github/workflows/test.yaml"
+	workflowFile = ".github/workflows/test-linux.yaml"
 )
 
 // stableTag matches GA release tags; RC/alpha/beta/preview tags never match.
@@ -380,9 +380,9 @@ func updateTestCount() error {
 	return os.WriteFile(testFile, []byte(s), 0o644)
 }
 
-// updateWorkflowMatrix adds a newly seen major-8 minor to test.yaml's php
-// matrix (newest first, required). Patch-only bumps change nothing here: the
-// matrix is keyed on minors, not patches.
+// updateWorkflowMatrix adds a newly seen major-8 minor to test-linux.yaml's php
+// matrix (newest first, required). test-macos.yaml reads the same list.
+// Patch-only bumps change nothing here: the matrix is keyed on minors, not patches.
 func updateWorkflowMatrix(upstream map[string]int) error {
 	maxMinor := -1
 	for key := range upstream {

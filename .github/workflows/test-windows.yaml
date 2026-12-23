@@ -1,0 +1,59 @@
+name: Test Windows
+
+on:
+  pull_request:
+    branches: [main, development]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-windows:
+    name: PHP ${{ matrix.php }} (${{ matrix.thread_safety }}) on Windows
+    timeout-minutes: 20
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.4", "8.3", "7.4"]
+        thread_safety: ["nts", "ts"]
+    env:
+      PHPV_ROOT: ${{ github.workspace }}\phpv-root-${{ matrix.php }}-${{ matrix.thread_safety }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+
+      - name: Build and run Windows unit tests
+        shell: pwsh
+        run: |
+          go build ./...
+          go test ./pkg/compiler/... ./config/...
+          go test ./assembler -run "TestResolveWindows|TestConfigureWindowsPHPIni|TestRenderWindowsSourceBuildScript"
+          go test ./launchers -run "TestRenderWindowsShim|TestPruneStaleShims_PreservesPhpvExe"
+          go test ./internal/repository/disk -run "TestSiloRepository_Extract_Zip"
+          go test ./internal/terminal/args -run "TestDetectShell|TestInitPwshPath|TestFindPHPBinary"
+
+      - name: Build phpv.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:PHPV_ROOT\bin" | Out-Null
+          go build -o "$env:PHPV_ROOT\bin\phpv.exe" ./app/main.go
+
+      - name: Install PHP and verify shell switching
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:PHPV_ROOT\bin;$env:PATH"
+          phpv install ${{ matrix.php }} --thread-safety=${{ matrix.thread_safety }}
+          phpv init pwsh | Out-String | Invoke-Expression
+          phpv use ${{ matrix.php }}
+          $ver = php -v | Out-String
+          Write-Host $ver
+          if ($ver -notmatch "PHP ${{ matrix.php }}\.") { throw "Unexpected php -v output: $ver" }
+          if ("${{ matrix.thread_safety }}" -eq "nts" -and $ver -notmatch "\(\s*NTS ") { throw "Expected NTS build" }
+          if ("${{ matrix.thread_safety }}" -eq "ts" -and $ver -match "\(\s*NTS ") { throw "Expected TS build" }

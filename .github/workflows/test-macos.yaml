@@ -1,0 +1,85 @@
+name: Test macOS
+
+on:
+  schedule:
+    - cron: "23 3 * * *" # daily off-peak UTC: required minors (7.3-8.6)
+    - cron: "23 4 * * 0" # weekly Sunday UTC: all minors (4.0-8.6)
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "Which PHP minors to test"
+        type: choice
+        options: [required, all]
+        default: required
+      version:
+        description: "Optional single PHP minor to test (e.g. 7.3)"
+        type: string
+        required: false
+
+# Runs separately from test-linux.yaml and test-windows.yaml because macos-15
+# free runners take 10-50m per PHP version and cancel jobs waiting in queue.
+# Reads the canonical version list from .github/workflows/test-linux.yaml so
+# both OSes stay in sync and tools/bump only needs to edit one file.
+
+jobs:
+  plan:
+    name: Plan macOS matrix
+    runs-on: ubuntu-latest
+    outputs:
+      php: ${{ steps.plan.outputs.php }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          SCOPE: ${{ inputs.scope }}
+          ONLY_VERSION: ${{ inputs.version }}
+        run: |
+          python3 -c '
+          import json, os, re
+
+          text = open(".github/workflows/test-linux.yaml").read()
+          rows = [
+              {"version": v, "experimental": e == "true"}
+              for v, e in re.findall(r"-\s+version:\s+\"([^\"]+)\"\s+experimental:\s+(true|false)", text)
+          ]
+          if not rows:
+              raise SystemExit("no PHP versions found in .github/workflows/test-linux.yaml")
+
+          only = os.environ.get("ONLY_VERSION", "").strip()
+          if only:
+              selected = [r for r in rows if r["version"] == only]
+              if not selected:
+                  raise SystemExit(f"unknown PHP minor: {only}")
+          else:
+              run_all = (
+                  os.environ.get("EVENT_NAME") == "workflow_dispatch"
+                  and os.environ.get("SCOPE") == "all"
+              ) or os.environ.get("SCHEDULE") == "23 4 * * 0"
+              selected = rows if run_all else [r for r in rows if not r["experimental"]]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("php=" + json.dumps(selected) + "\n")
+          '
+
+  test-macos:
+    name: PHP ${{ matrix.php.version }} on macOS
+    needs: plan
+    timeout-minutes: 120
+    runs-on: macos-15
+    continue-on-error: ${{ matrix.php.experimental }}
+    # Keep concurrency low to avoid GitHub's macos-15 queue-wait cancellations.
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        php: ${{ fromJson(needs.plan.outputs.php) }}
+    env:
+      PHPV_ROOT: ${{ github.workspace }}/phpv-root-${{ matrix.php.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/test-php
+        with:
+          php-version: ${{ matrix.php.version }}
+          os-name: macOS

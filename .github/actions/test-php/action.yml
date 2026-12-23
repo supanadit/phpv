@@ -1,0 +1,228 @@
+name: Build and verify PHP
+description: Install dependencies, build phpv, install a PHP minor, and verify extensions
+
+inputs:
+  php-version:
+    description: PHP minor version (e.g. "8.4", "5.2")
+    required: true
+  os-name:
+    description: Matrix OS name ("Linux" or "macOS")
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: "1.25"
+        cache: true
+
+    - name: Install system dependencies (Linux, apt)
+      if: inputs.os-name == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y \
+          build-essential autoconf automake libtool m4 re2c bison \
+          pkg-config libssl-dev libxml2-dev libsqlite3-dev \
+          libgd-dev libonig-dev libzip-dev libicu-dev \
+          libcurl4-openssl-dev libpng-dev libjpeg-dev \
+          libwebp-dev libxpm-dev libfreetype6-dev \
+          libmariadb-dev libmariadb-dev-compat gettext
+
+    - name: Set up PKG_CONFIG_PATH (Linux)
+      if: inputs.os-name == 'Linux'
+      shell: bash
+      run: |
+        echo "PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig:/usr/lib/pkgconfig" >> $GITHUB_ENV
+
+    - name: Install system dependencies (macOS, Homebrew)
+      if: inputs.os-name == 'macOS'
+      shell: bash
+      run: |
+        brew install \
+          autoconf automake libtool m4 re2c bison \
+          pkg-config openssl@3 libxml2 sqlite3 \
+          oniguruma icu4c libpng jpeg-turbo \
+          freetype libzip mariadb-connector-c \
+          gettext webp libxpm libiconv
+
+    - name: Set up environment variables (macOS)
+      if: inputs.os-name == 'macOS'
+      shell: bash
+      run: |
+        echo "PKG_CONFIG_PATH=/opt/homebrew/opt/openssl@3/lib/pkgconfig:/opt/homebrew/opt/libxml2/lib/pkgconfig:/opt/homebrew/opt/sqlite3/lib/pkgconfig:/opt/homebrew/opt/oniguruma/lib/pkgconfig:/opt/homebrew/opt/icu4c/lib/pkgconfig:/opt/homebrew/opt/libpng/lib/pkgconfig:/opt/homebrew/opt/jpeg-turbo/lib/pkgconfig:/opt/homebrew/opt/freetype/lib/pkgconfig:/opt/homebrew/opt/libzip/lib/pkgconfig:/opt/homebrew/opt/mariadb-connector-c/lib/pkgconfig:/opt/homebrew/opt/webp/lib/pkgconfig:/opt/homebrew/opt/libxpm/lib/pkgconfig:/opt/homebrew/opt/zlib/lib/pkgconfig:/opt/homebrew/opt/bison/lib/pkgconfig:/opt/homebrew/opt/libiconv/lib/pkgconfig" >> $GITHUB_ENV
+        echo "PATH=/opt/homebrew/opt/bison/bin:$PATH" >> $GITHUB_ENV
+
+    - name: Compute cache key
+      id: cache-key
+      shell: bash
+      run: |
+        # shasum -a 256 is portable (macOS has no sha256sum). Globs expand
+        # deterministically (alphabetical) so the key is stable per OS.
+        HASH=$(cat \
+          internal/repository/memory/*.go \
+          internal/repository/disk/*.go \
+          assembler/service.go \
+          bundle/service.go \
+          app/main.go \
+          go.mod \
+          go.sum \
+          .github/workflows/test.yaml \
+          $(find patches -type f | sort) \
+          | shasum -a 256 | cut -d' ' -f1)
+        # Separate key for compiled dependencies so edits to test.yaml or
+        # patches/php/ do not force a ~16m dep rebuild on macOS.
+        DEP_HASH=$(cat \
+          internal/repository/memory/*.go \
+          internal/repository/disk/*.go \
+          assembler/service.go \
+          go.mod \
+          go.sum \
+          $(find patches -type f -not -path 'patches/php/*' | sort) \
+          | shasum -a 256 | cut -d' ' -f1)
+        echo "key=phpv-caches-${{ inputs.os-name }}-${{ inputs.php-version }}-$HASH" >> $GITHUB_OUTPUT
+        echo "restore-key=phpv-caches-${{ inputs.os-name }}-${{ inputs.php-version }}-" >> $GITHUB_OUTPUT
+        echo "pkg-key=phpv-packages-${{ inputs.os-name }}-${{ inputs.php-version }}-$DEP_HASH" >> $GITHUB_OUTPUT
+
+    - name: Cache downloaded archives
+      id: cache-phpv
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.PHPV_ROOT }}/caches
+        key: ${{ steps.cache-key.outputs.key }}
+        restore-keys: |
+          ${{ steps.cache-key.outputs.restore-key }}
+
+    - name: Cache compiled dependencies
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ env.PHPV_ROOT }}/packages/*
+          !${{ env.PHPV_ROOT }}/packages/php
+        key: ${{ steps.cache-key.outputs.pkg-key }}
+
+    - name: Build phpv binary
+      shell: bash
+      run: |
+        mkdir -p $PHPV_ROOT/bin
+        go build -o $PHPV_ROOT/bin/phpv ./app/main.go
+        echo "$PHPV_ROOT/bin" >> $GITHUB_PATH
+
+    # Fresh runners have no $PHPV_ROOT/patches. The runtime sync uses the
+    # GitHub tree API, which is easily rate-limited (403) and silently leaves
+    # the tree empty — old PHP then builds without its compatibility patches.
+    # Seed from this checkout; EnsureFresh still updates it when it can.
+    - name: Seed patch tree
+      shell: bash
+      run: mkdir -p $PHPV_ROOT/patches && cp -R patches/. $PHPV_ROOT/patches/
+
+    # PHP <5.3 checks /usr/lib for system libs, but Ubuntu installs them
+    # under the multiarch triplet. Link the few it probes so old GD and
+    # OpenSSL configure checks find the dev packages phpv installed.
+    - name: Link multiarch libs for legacy PHP
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        V="${{ inputs.php-version }}"
+        MAJOR="${V%%.*}"
+        MINOR="${V#*.}"
+        if [ "$MAJOR" -gt 5 ] || { [ "$MAJOR" -eq 5 ] && [ "$MINOR" -ge 3 ]; }; then
+          exit 0
+        fi
+        TRIPLET=$(gcc -print-multiarch)
+        for lib in libpng libjpeg libssl libcrypto; do
+          src="/usr/lib/$TRIPLET/$lib.so"
+          if [ -e "$src" ]; then
+            sudo ln -sf "$src" "/usr/lib/$lib.so"
+          fi
+        done
+        if ! command -v mysql_config >/dev/null 2>&1 && command -v mariadb_config >/dev/null 2>&1; then
+          sudo ln -sf "$(command -v mariadb_config)" /usr/local/bin/mysql_config
+        fi
+
+    - name: Install PHP ${{ inputs.php-version }}
+      shell: bash
+      run: |
+        eval "$($PHPV_ROOT/bin/phpv init bash)"
+        if ! phpv install ${{ inputs.php-version }}; then
+          for f in $(find "$PHPV_ROOT" -name config.log -maxdepth 5 2>/dev/null); do
+            echo "=== $f (last 100 lines) ==="
+            tail -n 100 "$f"
+          done
+          exit 1
+        fi
+
+    - name: Verify PHP ${{ inputs.php-version }}
+      shell: bash
+      run: |
+        eval "$($PHPV_ROOT/bin/phpv init bash)"
+        phpv use ${{ inputs.php-version }}
+
+        PHP_PATH=$(which php)
+        echo "PHP binary: $PHP_PATH"
+
+        if [[ "$PHP_PATH" != "$PHPV_ROOT"* ]]; then
+          echo "Error: PHP is not running from the isolated root!"
+          exit 1
+        fi
+
+        # PHP 4's CLI prints its version but exits 1 for -v, and its
+        # `php -m` only reports the standard module. Don't apply the modern
+        # extension inventory to it; the binary/path check above is the gate.
+        PHP_VER="${{ inputs.php-version }}"
+        PHP_MAJOR="${PHP_VER%%.*}"
+        PHP_MINOR="${PHP_VER#*.}"
+
+        php -v || true
+        echo ""
+        if [ "$PHP_MAJOR" -lt 5 ]; then
+          echo "Legacy PHP 4 verified (extension inventory not applicable)"
+          exit 0
+        fi
+
+        echo "=== Installed extensions ==="
+        php -m > /tmp/php-modules.txt || true
+        sort /tmp/php-modules.txt
+        echo ""
+
+        MISSING=""
+        EXTS="dom gd mbstring curl openssl simplexml xml tokenizer session bcmath zlib"
+        # Extensions bundled in core only starting from specific PHP minors:
+        if [ "$PHP_MAJOR" -gt 5 ] || { [ "$PHP_MAJOR" -eq 5 ] && [ "$PHP_MINOR" -ge 1 ]; }; then
+          EXTS="$EXTS pdo pdo_mysql xmlreader xmlwriter"
+        fi
+        if [ "$PHP_MAJOR" -gt 5 ] || { [ "$PHP_MAJOR" -eq 5 ] && [ "$PHP_MINOR" -ge 2 ]; }; then
+          EXTS="$EXTS zip json filter"
+        fi
+        if [ "$PHP_MAJOR" -gt 5 ] || { [ "$PHP_MAJOR" -eq 5 ] && [ "$PHP_MINOR" -ge 3 ]; }; then
+          EXTS="$EXTS intl phar fileinfo"
+        fi
+        if [ "$PHP_MAJOR" -ge 7 ]; then
+          EXTS="$EXTS opcache"
+        fi
+        for ext in $EXTS; do
+          if grep -qi -w "$ext" /tmp/php-modules.txt; then
+            echo "✓ $ext"
+          elif [ "$ext" = "opcache" ] && \
+               php -r '
+                 if (extension_loaded("Zend OPcache")) exit(0);
+                 $f = ini_get("extension_dir") . "/opcache.so";
+                 exit(file_exists($f) ? 0 : 1);
+               ' 2>/dev/null; then
+            echo "✓ $ext (shared)"
+          else
+            echo "✗ $ext MISSING"
+            MISSING="$MISSING $ext"
+          fi
+        done
+
+        if [ -n "$MISSING" ]; then
+          echo ""
+          echo "FAILED: Missing extensions:$MISSING"
+          exit 1
+        fi
+
+        echo ""
+        echo "All critical extensions present ✓"

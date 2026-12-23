@@ -489,6 +489,49 @@ func (s *Service) Assemble(ctx context.Context, spec AssembleSpec) (*AssemblerRe
 			configureFlags = append(configureFlags, "--build="+triplet, "--host="+triplet)
 		}
 
+		// Modern Apple Clang breaks K&R/implicit-int configure tests in older
+		// PHP (<7.4): PHP_READDIR_R_TYPE falls back to the 2-arg old-style
+		// readdir_r (fails main/reentrancy.c) and AC_ZEND_BROKEN_SPRINTF sets
+		// ZEND_BROKEN_SPRINTF=1 (causing zend_sprintf language linkage errors
+		// in C++ files like ext/intl/intl_convertcpp.cpp).
+		if vsn.CompareVersions(exactVersion, "7.4.0") < 0 {
+			env = setEnvVar(env, "ac_cv_what_readdir_r", "POSIX")
+			env = setEnvVar(env, "ac_cv_broken_sprintf", "no")
+		}
+
+		// PHP 5.0-5.3 ship autoconf 2.13 whose compiler probe uses K&R
+		// `main(){return(0);}`, which modern Apple Clang rejects under C11.
+		// (PHP 4 already compiles with -std=gnu89.)
+		if vsn.CompareVersions(exactVersion, "5.0.0") >= 0 && vsn.CompareVersions(exactVersion, "5.4.0") < 0 {
+			existingCFlags := ""
+			for _, e := range env {
+				if strings.HasPrefix(e, "CFLAGS=") {
+					existingCFlags = strings.TrimPrefix(e, "CFLAGS=")
+					break
+				}
+			}
+			if existingCFlags != "" {
+				env = setEnvVar(env, "CFLAGS", existingCFlags+" -Wno-implicit-int")
+			} else {
+				env = setEnvVar(env, "CFLAGS", "-Wno-implicit-int")
+			}
+		}
+
+		// PHP <7.3 headers still use the `register` storage class specifier,
+		// which Apple Clang rejects under C++17 when compiling ext/intl.
+		// These versions build against ICU 58.2, which supports C++14.
+		if vsn.CompareVersions(exactVersion, "7.3.0") < 0 {
+			for _, e := range env {
+				if strings.HasPrefix(e, "CXXFLAGS=") {
+					cxx := strings.TrimPrefix(e, "CXXFLAGS=")
+					cxx = strings.ReplaceAll(cxx, "-std=gnu++17", "-std=gnu++14")
+					cxx = strings.ReplaceAll(cxx, "-std=c++17", "-std=c++14")
+					env = setEnvVar(env, "CXXFLAGS", cxx)
+					break
+				}
+			}
+		}
+
 		// PHP <4.3's ext/standard/dns.c uses legacy BIND 8 HEADER/QFIXEDSZ
 		// macros hidden on modern macOS SDKs unless BIND_8_COMPAT is defined.
 		if vsn.CompareVersions(exactVersion, "4.3.0") < 0 {
@@ -2133,6 +2176,11 @@ func (s *Service) resolveDependencyFlags(name, phpVersion string, flags []string
 			path := s.findDepPrefix(deps, "curl", "lib/libcurl.so")
 			if path == "" {
 				path = s.findDepPrefix(deps, "curl", "lib/libcurl.dylib")
+			}
+			if path == "" {
+				// Legacy curl (e.g. 7.12.0) on arm64 macOS may install only a
+				// static archive because its bundled libtool predates darwin arm64.
+				path = s.findDepPrefix(deps, "curl", "lib/libcurl.a")
 			}
 			if path != "" {
 				result = append(result, "--with-curl="+path)

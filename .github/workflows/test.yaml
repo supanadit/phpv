@@ -5,6 +5,8 @@ on:
     branches: [main, development]
   push:
     branches: [main]
+  schedule:
+    - cron: "23 4 * * 0" # weekly Sunday, runs experimental macOS matrix too
   workflow_dispatch:
 
 # Every PHP minor phpv can resolve (4.0-4.4, 5.0-5.6, 7.0-7.4, 8.0-8.6) on
@@ -22,6 +24,10 @@ jobs:
     timeout-minutes: ${{ matrix.os.timeout }}
     runs-on: ${{ matrix.os.runner }}
     continue-on-error: ${{ matrix.php.experimental }}
+    # Run all 24 minors on Linux always, and required minors on macOS always.
+    # Experimental macOS minors (<=7.2) run on weekly schedule or manual
+    # dispatch so push/PR runs don't hit GitHub's macOS runner queue timeout.
+    if: matrix.os.name != 'macOS' || !matrix.php.experimental || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -136,9 +142,11 @@ jobs:
             go.mod \
             go.sum \
             .github/workflows/test.yaml \
+            $(find patches -type f | sort) \
             | shasum -a 256 | cut -d' ' -f1)
           echo "key=phpv-caches-${{ matrix.os.name }}-${{ matrix.php.version }}-$HASH" >> $GITHUB_OUTPUT
           echo "restore-key=phpv-caches-${{ matrix.os.name }}-${{ matrix.php.version }}-" >> $GITHUB_OUTPUT
+          echo "pkg-key=phpv-packages-${{ matrix.os.name }}-${{ matrix.php.version }}-$HASH" >> $GITHUB_OUTPUT
 
       - name: Cache downloaded archives
         id: cache-phpv
@@ -148,6 +156,14 @@ jobs:
           key: ${{ steps.cache-key.outputs.key }}
           restore-keys: |
             ${{ steps.cache-key.outputs.restore-key }}
+
+      - name: Cache compiled dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.PHPV_ROOT }}/packages/*
+            !${{ env.PHPV_ROOT }}/packages/php
+          key: ${{ steps.cache-key.outputs.pkg-key }}
 
       - name: Build phpv binary
         run: |

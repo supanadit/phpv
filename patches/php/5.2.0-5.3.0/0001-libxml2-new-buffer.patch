@@ -1,0 +1,56 @@
+From: phpv <https://github.com/supanadit/phpv>
+Subject: [PATCH] use libxml2 2.9+ output buffer accessors in PHP 5.2
+
+libxml2 2.9.0 made xmlBuf opaque, so direct access to buf->buffer->content
+and buf->buffer->use fails to compile against phpv's pinned libxml2 2.9.14.
+Use xmlOutputBufferGetContent/xmlOutputBufferGetSize when LIBXML_VERSION >=
+20900.
+---
+--- a/ext/dom/documenttype.c
++++ b/ext/dom/documenttype.c
+@@ -215,7 +215,11 @@
+ 		if (buff != NULL) {
+ 			xmlNodeDumpOutput (buff, NULL, (xmlNodePtr) intsubset, 0, 0, NULL);
+ 			xmlOutputBufferFlush(buff);
++#if LIBXML_VERSION >= 20900
++			ZVAL_STRINGL(*retval, xmlOutputBufferGetContent(buff), xmlOutputBufferGetSize(buff), 1);
++#else
+ 			ZVAL_STRINGL(*retval, buff->buffer->content, buff->buffer->use, 1);
++#endif
+ 			(void)xmlOutputBufferClose(buff);
+ 			return SUCCESS;
+ 		}
+--- a/ext/dom/node.c
++++ b/ext/dom/node.c
+@@ -1950,9 +1950,17 @@
+         RETVAL_FALSE;
+     } else {
+ 		if (mode == 0) {
++#if LIBXML_VERSION >= 20900
++			ret = xmlOutputBufferGetSize(buf);
++#else
+ 			ret = buf->buffer->use;
++#endif
+ 			if (ret > 0) {
++#if LIBXML_VERSION >= 20900
++				RETVAL_STRINGL((char *) xmlOutputBufferGetContent(buf), ret, 1);
++#else
+ 				RETVAL_STRINGL((char *) buf->buffer->content, ret, 1);
++#endif
+ 			} else {
+ 				RETVAL_EMPTY_STRING();
+ 			}
+--- a/ext/simplexml/simplexml.c
++++ b/ext/simplexml/simplexml.c
+@@ -1343,7 +1343,11 @@
+ 
+ 			xmlNodeDumpOutput(outbuf, (xmlDocPtr) sxe->document->ptr, node, 0, 0, ((xmlDocPtr) sxe->document->ptr)->encoding);
+ 			xmlOutputBufferFlush(outbuf);
++#if LIBXML_VERSION >= 20900
++			RETVAL_STRINGL((char *)xmlOutputBufferGetContent(outbuf), xmlOutputBufferGetSize(outbuf), 1);
++#else
+ 			RETVAL_STRINGL((char *)outbuf->buffer->content, outbuf->buffer->use, 1);
++#endif
+ 			xmlOutputBufferClose(outbuf);
+ 		}
+ 	} else {

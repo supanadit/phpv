@@ -1,0 +1,43 @@
+From: phpv <https://github.com/supanadit/phpv>
+Subject: [PATCH] guard OPENSSL_ALGO_MD2 and EVP_md2 with OPENSSL_NO_MD2 in PHP 5.0/5.1
+
+OpenSSL 1.0.x disables MD2 by default and defines OPENSSL_NO_MD2, leaving
+EVP_md2 absent from libcrypto. PHP 5.0 and 5.1 call EVP_md2()
+unconditionally, failing the final link with "undefined reference to
+EVP_md2". PHP 5.2+ already guards MD2. Wrap the macro, constant
+registration, and switch case in #ifndef OPENSSL_NO_MD2.
+---
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -53,7 +53,9 @@
+ #define OPENSSL_ALGO_SHA1 	1
+ #define OPENSSL_ALGO_MD5	2
+ #define OPENSSL_ALGO_MD4	3
++#ifndef OPENSSL_NO_MD2
+ #define OPENSSL_ALGO_MD2	4
++#endif
+ 
+ #define DEBUG_SMIME	0
+ 
+@@ -615,7 +617,9 @@
+ 	REGISTER_LONG_CONSTANT("OPENSSL_ALGO_SHA1", OPENSSL_ALGO_SHA1, CONST_CS|CONST_PERSISTENT);
+ 	REGISTER_LONG_CONSTANT("OPENSSL_ALGO_MD5", OPENSSL_ALGO_MD5, CONST_CS|CONST_PERSISTENT);
+ 	REGISTER_LONG_CONSTANT("OPENSSL_ALGO_MD4", OPENSSL_ALGO_MD4, CONST_CS|CONST_PERSISTENT);
++#ifndef OPENSSL_NO_MD2
+ 	REGISTER_LONG_CONSTANT("OPENSSL_ALGO_MD2", OPENSSL_ALGO_MD2, CONST_CS|CONST_PERSISTENT);
++#endif
+ 
+ 	/* flags for S/MIME */
+ 	REGISTER_LONG_CONSTANT("PKCS7_DETACHED", PKCS7_DETACHED, CONST_CS|CONST_PERSISTENT);
+@@ -2890,9 +2894,11 @@
+ 		case OPENSSL_ALGO_MD4:
+ 			mdtype = (EVP_MD *) EVP_md4();
+ 			break;
++#ifndef OPENSSL_NO_MD2
+ 		case OPENSSL_ALGO_MD2:
+ 			mdtype = (EVP_MD *) EVP_md2();
+ 			break;
++#endif
+ 		default:
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Unknown signature algorithm.");
+ 			RETURN_FALSE;

@@ -49,10 +49,15 @@ func TestRegistryRepository_List_PHP_ChecksumFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List(php, true, \"\") returned error: %v", err)
 	}
-	if len(onlyWithChecksum) != 13 {
+	if len(onlyWithChecksum) != 18 {
 		t.Fatalf("List(php, true, \"\") returned %d entries, want 12", len(onlyWithChecksum))
 	}
 	wantChecksums := map[string]string{
+		"8.3.38": "ca6f298ed88d636d0e5ae32e48d4676f9046ef1d1b7acdea8384a92a1e789c2e",
+		"8.6.1":  "32684d9c10e9a412d7eec42697010f08eeef7fa225f28fef20fda95740c24018",
+		"8.2.37": "39f30a037ac1370d4bc4a656d40f73c4997b83bcabebb458c4f64a23e97f2ee1",
+		"8.4.29": "af98d3953944696a41a2264fbea8551170ebbcc933527dc846d93ff17849097a",
+		"8.5.14": "d8dc44125cc86137dbd5d8fa15852ecf319705c07d67ee8068656ee385742ca1",
 		"8.1.34": "3c5b060ec8e0d5dd1d8237823f3161cc8bc5342aab3c46893eba9857759c4bfa",
 		"8.6.0":  "62337dccde3d9fcc39797d4529f42637613036eaf3875353c206874e5813a3c1",
 		"8.5.13": "3aeb20a7e667e197929747f76047409196f91f0172357439319cba344df8b3e1",

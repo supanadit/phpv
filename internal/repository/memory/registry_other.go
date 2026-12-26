@@ -18,11 +18,11 @@ func (reg *RegistryRepository) listPrimary(name string) ([]domain.Registry, erro
 				vsn.BuildMinorRanges(8, []vsn.MinorRange{
 					{Minor: 0, PatchEnd: 30},
 					{Minor: 1, PatchEnd: 34},
-					{Minor: 2, PatchEnd: 36},
-					{Minor: 3, PatchEnd: 37},
-					{Minor: 4, PatchEnd: 28},
-					{Minor: 5, PatchEnd: 13},
-					{Minor: 6, PatchEnd: 0},
+					{Minor: 2, PatchEnd: 37},
+					{Minor: 3, PatchEnd: 38},
+					{Minor: 4, PatchEnd: 29},
+					{Minor: 5, PatchEnd: 14},
+					{Minor: 6, PatchEnd: 1},
 				}),
 				vsn.BuildMinorRanges(7, []vsn.MinorRange{
 					{Minor: 0, PatchEnd: 33},
@@ -54,6 +54,31 @@ func (reg *RegistryRepository) listPrimary(name string) ([]domain.Registry, erro
 				{Before: "5.3.0", URL: "https://museum.php.net/php5/php-{version}.tar.gz"},
 			},
 			Checksums: []Checksum{
+				{
+					Version: "8.3.38",
+					Type:    "sha256",
+					Value:   "ca6f298ed88d636d0e5ae32e48d4676f9046ef1d1b7acdea8384a92a1e789c2e",
+				},
+				{
+					Version: "8.6.1",
+					Type:    "sha256",
+					Value:   "32684d9c10e9a412d7eec42697010f08eeef7fa225f28fef20fda95740c24018",
+				},
+				{
+					Version: "8.2.37",
+					Type:    "sha256",
+					Value:   "39f30a037ac1370d4bc4a656d40f73c4997b83bcabebb458c4f64a23e97f2ee1",
+				},
+				{
+					Version: "8.4.29",
+					Type:    "sha256",
+					Value:   "af98d3953944696a41a2264fbea8551170ebbcc933527dc846d93ff17849097a",
+				},
+				{
+					Version: "8.5.14",
+					Type:    "sha256",
+					Value:   "d8dc44125cc86137dbd5d8fa15852ecf319705c07d67ee8068656ee385742ca1",
+				},
 				{
 					Version: "8.1.34",
 					Type:    "sha256",

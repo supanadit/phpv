@@ -1,17 +1,19 @@
 package disk
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 
-	"github.com/supanadit/phpv/internal/repository"
 	vsn "github.com/supanadit/phpv/pkg/version"
 
 	"github.com/supanadit/phpv/domain"
+	"github.com/supanadit/phpv/internal/patch"
 	"gopkg.in/yaml.v3"
 )
 
@@ -144,7 +146,7 @@ func (r *PatchRepository) PatchesFor(name string, version string) []domain.Sourc
 			dirName := filepath.Base(e.DirPath)
 			p.Name = patchDisplayName(files)
 			p.Apply = func(sourceDir string) error {
-				return repository.ApplyPatches(repository.PatchSet{Pkg: name, Version: version, RangeDir: dirName, Files: files, SourceDir: sourceDir})
+				return patch.Apply(patch.Set{Pkg: name, Version: version, RangeDir: dirName, Files: files, SourceDir: sourceDir})
 			}
 		} else {
 			p.Name = e.DirPath
@@ -164,16 +166,16 @@ func patchDisplayName(files []string) string {
 // rangeExpr converts a range directory name into the VersionRange value
 // carried on the Patch struct. "any" matches everything.
 func rangeExpr(rangeDir string) string {
-	return repository.DirRangeExpr(rangeDir)
+	return patch.DirRangeExpr(rangeDir)
 }
 
 // entryMatches reports whether the directory's range name matches the
 // built version.
 func entryMatches(e PatchEntry, version string) bool {
-	if e.RangeDir == repository.DirRangeAny {
+	if e.RangeDir == patch.DirRangeAny {
 		return true
 	}
-	return vsn.MatchVersionRange(repository.DirRangeExpr(e.RangeDir), version)
+	return vsn.MatchVersionRange(patch.DirRangeExpr(e.RangeDir), version)
 }
 
 // sortEntries orders selected directories by their first patch file's
@@ -277,7 +279,7 @@ func ParseManifest(data []byte) (*PatchManifest, error) {
 func LoadManifest(path string) (*PatchManifest, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("read %s: %w", filepath.Base(path), err)

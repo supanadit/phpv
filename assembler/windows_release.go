@@ -95,7 +95,9 @@ func lookupWindowsReleasesJSON(ctx context.Context, version, ts, arch string) (s
 
 	var branchVersion string
 	if rawVer, ok := branch["version"]; ok {
-		_ = json.Unmarshal(rawVer, &branchVersion)
+		if err := json.Unmarshal(rawVer, &branchVersion); err != nil {
+			return "", "", false
+		}
 	}
 	if branchVersion != version {
 		return "", "", false
@@ -152,16 +154,15 @@ func ResolveWindowsSourceArchive(ctx context.Context, version string) (downloadU
 						if branch, ok := branches[parts[0]+"."+parts[1]]; ok {
 							var branchVersion string
 							if rawVer, ok := branch["version"]; ok {
-								_ = json.Unmarshal(rawVer, &branchVersion)
-							}
-							if branchVersion == version {
-								if rawSrc, ok := branch["source"]; ok {
-									var src struct {
-										Path   string `json:"path"`
-										SHA256 string `json:"sha256"`
-									}
-									if json.Unmarshal(rawSrc, &src) == nil && src.Path != "" {
-										return windowsReleasesBaseURL + "/" + src.Path, src.SHA256
+								if err := json.Unmarshal(rawVer, &branchVersion); err == nil && branchVersion == version {
+									if rawSrc, ok := branch["source"]; ok {
+										var src struct {
+											Path   string `json:"path"`
+											SHA256 string `json:"sha256"`
+										}
+										if err := json.Unmarshal(rawSrc, &src); err == nil && src.Path != "" {
+											return windowsReleasesBaseURL + "/" + src.Path, src.SHA256
+										}
 									}
 								}
 							}

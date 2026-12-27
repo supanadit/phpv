@@ -69,3 +69,11 @@ func TestProgressReporter_NonInteractiveHasNoSpinnerRedraws(t *testing.T) {
 		t.Fatalf("stdout = %q, want one plain line per message with stage glyphs", stdout)
 	}
 }
+
+func TestProgressReporter_EmitAfterStopIsNoop(t *testing.T) {
+	progress, stop := newProgressReporter()
+	stop()
+	stop() // idempotent
+	// Must not send on a closed channel (panic) or block.
+	progress("download", "late message")
+}

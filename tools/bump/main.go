@@ -315,7 +315,8 @@ func updateChecksums(changed map[string]int) error {
 }
 
 func sha256OfTarball(v string) (string, error) {
-	resp, err := http.Get(fmt.Sprintf(distributions, v))
+	client := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := client.Get(fmt.Sprintf(distributions, v))
 	if err != nil {
 		return "", err
 	}

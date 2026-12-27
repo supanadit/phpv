@@ -18,3 +18,8 @@ func resolveRoot() string {
 	}
 	return filepath.Join(home, ".phpv")
 }
+
+// cacheDir returns the download cache directory under the phpv root.
+func cacheDir() string {
+	return filepath.Join(resolveRoot(), "caches")
+}

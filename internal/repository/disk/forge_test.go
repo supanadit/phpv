@@ -1,12 +1,13 @@
 package disk
 
 import (
+	"errors"
+	"github.com/supanadit/phpv/internal/build"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
-
-	"github.com/supanadit/phpv/internal/repository"
 )
 
 // paths and install prefix.
@@ -43,10 +44,10 @@ func TestInvalidateStaleCMakeCache_MissingCompilerWipes(t *testing.T) {
 	// machine (the /usr/lib64/ccache/gcc scenario).
 	writeFakeCache(t, fakeCacheSpec{buildDir: buildDir, cc: filepath.Join(dir, "ghost", "gcc"), cxx: "", prefix: filepath.Join(dir, "prefix")})
 
-	if err := repository.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "prefix")); err != nil {
+	if err := build.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "prefix")); err != nil {
 		t.Fatalf("invalidateStaleCMakeCache: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(buildDir, "CMakeCache.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(buildDir, "CMakeCache.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("stale cache should have been wiped")
 	}
 }
@@ -64,7 +65,7 @@ func TestInvalidateStaleCMakeCache_ValidCompilerKept(t *testing.T) {
 	}
 	writeFakeCache(t, fakeCacheSpec{buildDir: buildDir, cc: realCC, cxx: "", prefix: filepath.Join(dir, "prefix")})
 
-	if err := repository.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "prefix")); err != nil {
+	if err := build.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "prefix")); err != nil {
 		t.Fatalf("invalidateStaleCMakeCache: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(buildDir, "CMakeCache.txt")); err != nil {
@@ -84,10 +85,10 @@ func TestInvalidateStaleCMakeCache_PrefixChangeWipes(t *testing.T) {
 	}
 	writeFakeCache(t, fakeCacheSpec{buildDir: buildDir, cc: realCC, cxx: "", prefix: filepath.Join(dir, "old-prefix")})
 
-	if err := repository.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "new-prefix")); err != nil {
+	if err := build.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "new-prefix")); err != nil {
 		t.Fatalf("invalidateStaleCMakeCache: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(buildDir, "CMakeCache.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(buildDir, "CMakeCache.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("cache with different install prefix should have been wiped")
 	}
 }
@@ -98,7 +99,7 @@ func TestInvalidateStaleCMakeCache_NoCacheIsNoop(t *testing.T) {
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "prefix")); err != nil {
+	if err := build.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "prefix")); err != nil {
 		t.Fatalf("invalidateStaleCMakeCache: %v", err)
 	}
 	// No cache, nothing to do; build dir must still exist for cmake.
@@ -120,10 +121,10 @@ func TestInvalidateStaleCMakeCache_CXXOnlyStale(t *testing.T) {
 	}
 	writeFakeCache(t, fakeCacheSpec{buildDir: buildDir, cc: realCC, cxx: filepath.Join(dir, "ghost", "g++"), prefix: filepath.Join(dir, "prefix")})
 
-	if err := repository.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "prefix")); err != nil {
+	if err := build.InvalidateStaleCMakeCache(buildDir, filepath.Join(dir, "prefix")); err != nil {
 		t.Fatalf("invalidateStaleCMakeCache: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(buildDir, "CMakeCache.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(buildDir, "CMakeCache.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("cache with stale CXX compiler should have been wiped")
 	}
 }
@@ -141,16 +142,16 @@ func TestCmakeCacheCompiler_ParsesRealisticCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := repository.CMakeCacheCompiler(cachePath, "C_COMPILER"); got != "/usr/bin/gcc" {
+	if got := build.CMakeCacheCompiler(cachePath, "C_COMPILER"); got != "/usr/bin/gcc" {
 		t.Errorf("cmakeCacheCompiler C = %q, want /usr/bin/gcc", got)
 	}
-	if got := repository.CMakeCacheCompiler(cachePath, "CXX_COMPILER"); got != "/usr/bin/g++" {
+	if got := build.CMakeCacheCompiler(cachePath, "CXX_COMPILER"); got != "/usr/bin/g++" {
 		t.Errorf("cmakeCacheCompiler CXX = %q, want /usr/bin/g++", got)
 	}
-	if got := repository.CMakeCacheString(cachePath, "INSTALL_PREFIX"); got != "/tmp/prefix" {
+	if got := build.CMakeCacheString(cachePath, "INSTALL_PREFIX"); got != "/tmp/prefix" {
 		t.Errorf("cmakeCacheString INSTALL_PREFIX = %q, want /tmp/prefix", got)
 	}
-	if got := repository.CMakeCacheString(cachePath, "NONEXISTENT"); got != "" {
+	if got := build.CMakeCacheString(cachePath, "NONEXISTENT"); got != "" {
 		t.Errorf("cmakeCacheString missing key = %q, want empty", got)
 	}
 }
@@ -188,9 +189,9 @@ func TestMakeArgs_SerialPackages(t *testing.T) {
 		{"curl", "7.20.0", 0, []string{"-j4"}},
 	}
 	for _, tt := range tests {
-		got := repository.MakeArgs(tt.name, tt.version, tt.jobs)
+		got := build.MakeArgs(tt.name, tt.version, tt.jobs)
 		if !reflect.DeepEqual(got, tt.want) {
-			t.Errorf("repository.MakeArgs(%s, %s, %d) = %q, want %q", tt.name, tt.version, tt.jobs, got, tt.want)
+			t.Errorf("build.MakeArgs(%s, %s, %d) = %q, want %q", tt.name, tt.version, tt.jobs, got, tt.want)
 		}
 	}
 }

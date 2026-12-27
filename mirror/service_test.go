@@ -3,8 +3,11 @@ package mirror
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -115,7 +118,7 @@ func TestDeltaDownloadsOnlyChangedFiles(t *testing.T) {
 	if len(res.Downloaded) != 2 || len(res.Deleted) != 1 {
 		t.Fatalf("delta = %+v, want 2 downloads and 1 deletion", res)
 	}
-	if _, err := os.Stat(filepath.Join(root, "c/1.0-2.0/0001-c.patch")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "c/1.0-2.0/0001-c.patch")); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("stale file was not removed from the managed tree")
 	}
 	if svc.recordedRevision() != "rev2" {
@@ -301,7 +304,7 @@ func TestSyncNeverTouchesLocalTree(t *testing.T) {
 	if _, err := svc.Update(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "php/8.0.0-8.1.0/0001-a.patch")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "php/8.0.0-8.1.0/0001-a.patch")); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("stale range directory was left alongside the renamed one")
 	}
 	if got := mustRead(t, hotfix); got != "user work" {
@@ -315,5 +318,54 @@ func TestUpdateOfflineFailsLoudly(t *testing.T) {
 	_, err := svc.Update(context.Background(), nil)
 	if err == nil || !errors.Is(err, fr.fail) && err.Error() == "" {
 		t.Fatalf("explicit update must fail non-zero with a clear message, got %v", err)
+	}
+}
+
+type overlapRemote struct {
+	active    atomic.Int32
+	maxActive atomic.Int32
+}
+
+func (r *overlapRemote) ListTree(ctx context.Context) ([]RemoteFile, string, error) {
+	n := r.active.Add(1)
+	for {
+		m := r.maxActive.Load()
+		if n <= m || r.maxActive.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(30 * time.Millisecond)
+	r.active.Add(-1)
+	return []RemoteFile{{Path: "php/any/0001.patch", BlobSHA: "sha-A"}}, "rev1", nil
+}
+
+func (r *overlapRemote) FetchBlob(ctx context.Context, path, dest string) error {
+	return os.WriteFile(dest, []byte("A"), 0o644)
+}
+
+func TestConcurrentUpdatesSerializeOnTreeLock(t *testing.T) {
+	remote := &overlapRemote{}
+	root := filepath.Join(t.TempDir(), "patches")
+	svcA := NewService(remote, root, time.Hour)
+	svcB := NewService(remote, root, time.Hour)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, svc := range []*Service{svcA, svcB} {
+		wg.Add(1)
+		go func(s *Service) {
+			defer wg.Done()
+			if _, err := s.Update(context.Background(), nil); err != nil {
+				errs <- err
+			}
+		}(svc)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("Update: %v", err)
+	}
+	if got := remote.maxActive.Load(); got != 1 {
+		t.Fatalf("max concurrent tree mutations = %d, want 1", got)
 	}
 }

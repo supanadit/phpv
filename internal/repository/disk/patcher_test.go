@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/supanadit/phpv/internal/repository"
+	"github.com/supanadit/phpv/internal/patch"
 )
 
 // writeTree materializes a patch tree: keys are slash-separated relative
@@ -210,12 +210,12 @@ func writeSource(t *testing.T, nested bool, content string) string {
 
 func TestApplyCleanOnNestedRoot(t *testing.T) {
 	root := writeSource(t, true, "hello\n")
-	patch := filepath.Join(t.TempDir(), "0001-test.patch")
-	if err := os.WriteFile(patch, []byte(samplePatch), 0o644); err != nil {
+	patchFile := filepath.Join(t.TempDir(), "0001-test.patch")
+	if err := os.WriteFile(patchFile, []byte(samplePatch), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ApplyPatchFile(patch, root); err != nil {
-		t.Fatalf("repository.ApplyPatchFile: %v", err)
+	if err := patch.ApplyFile(patchFile, root); err != nil {
+		t.Fatalf("patch.ApplyFile: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "pkg-1.2.3", "hello.txt"))
 	if err != nil {
@@ -228,11 +228,11 @@ func TestApplyCleanOnNestedRoot(t *testing.T) {
 
 func TestApplyContextMismatchNamesFileAndRoot(t *testing.T) {
 	root := writeSource(t, true, "different\n")
-	patch := filepath.Join(t.TempDir(), "0001-intl-cxx17.patch")
-	if err := os.WriteFile(patch, []byte(samplePatch), 0o644); err != nil {
+	patchFile := filepath.Join(t.TempDir(), "0001-intl-cxx17.patch")
+	if err := os.WriteFile(patchFile, []byte(samplePatch), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := repository.ApplyPatches(repository.PatchSet{Pkg: "php", Version: "8.0.30", RangeDir: "8.0.0-8.1.0", Files: []string{patch}, SourceDir: root})
+	err := patch.Apply(patch.Set{Pkg: "php", Version: "8.0.30", RangeDir: "8.0.0-8.1.0", Files: []string{patchFile}, SourceDir: root})
 	if err == nil {
 		t.Fatal("expected loud failure on context mismatch")
 	}
@@ -246,11 +246,11 @@ func TestApplyContextMismatchNamesFileAndRoot(t *testing.T) {
 
 func TestApplyAlreadyAppliedTolerated(t *testing.T) {
 	root := writeSource(t, true, "world\n") // patch already applied
-	patch := filepath.Join(t.TempDir(), "0001-test.patch")
-	if err := os.WriteFile(patch, []byte(samplePatch), 0o644); err != nil {
+	patchFile := filepath.Join(t.TempDir(), "0001-test.patch")
+	if err := os.WriteFile(patchFile, []byte(samplePatch), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ApplyPatchFile(patch, root); err != nil {
+	if err := patch.ApplyFile(patchFile, root); err != nil {
 		t.Fatalf("already-applied patch must be tolerated, got: %v", err)
 	}
 }
@@ -268,8 +268,8 @@ func TestApplyOrdinalOrder(t *testing.T) {
 	if err := os.WriteFile(second, []byte(secondPatch), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ApplyPatches(repository.PatchSet{Pkg: "php", Version: "8.0.30", RangeDir: "any", Files: []string{first, second}, SourceDir: root}); err != nil {
-		t.Fatalf("repository.ApplyPatches: %v", err)
+	if err := patch.Apply(patch.Set{Pkg: "php", Version: "8.0.30", RangeDir: "any", Files: []string{first, second}, SourceDir: root}); err != nil {
+		t.Fatalf("patch.Apply: %v", err)
 	}
 	data, _ := os.ReadFile(filepath.Join(root, "hello.txt"))
 	if string(data) != "final\n" {
@@ -280,13 +280,13 @@ func TestApplyOrdinalOrder(t *testing.T) {
 func TestMissingPatchToolPreflight(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // empty PATH: no `patch` binary
 	// Auto mode falls back to the built-in engine: no error.
-	t.Setenv(repository.PatchEngineEnv, "")
-	if err := repository.PreflightPatchTool(); err != nil {
+	t.Setenv(patch.EngineEnv, "")
+	if err := patch.PreflightTool(); err != nil {
 		t.Fatalf("auto engine must not require the patch tool: %v", err)
 	}
 	// Forcing the system engine without the tool fails with a hint.
-	t.Setenv(repository.PatchEngineEnv, "system")
-	err := repository.PreflightPatchTool()
+	t.Setenv(patch.EngineEnv, "system")
+	err := patch.PreflightTool()
 	if err == nil {
 		t.Skip("patch binary still reachable; environment does not honor empty PATH")
 	}
@@ -297,13 +297,13 @@ func TestMissingPatchToolPreflight(t *testing.T) {
 
 func TestBuiltinEngineWithoutPatchTool(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv(repository.PatchEngineEnv, "")
+	t.Setenv(patch.EngineEnv, "")
 	root := writeSource(t, true, "hello\n")
-	patch := filepath.Join(t.TempDir(), "0001-test.patch")
-	if err := os.WriteFile(patch, []byte(samplePatch), 0o644); err != nil {
+	patchFile := filepath.Join(t.TempDir(), "0001-test.patch")
+	if err := os.WriteFile(patchFile, []byte(samplePatch), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ApplyPatches(repository.PatchSet{Pkg: "php", Version: "8.0.30", RangeDir: "any", Files: []string{patch}, SourceDir: root}); err != nil {
+	if err := patch.Apply(patch.Set{Pkg: "php", Version: "8.0.30", RangeDir: "any", Files: []string{patchFile}, SourceDir: root}); err != nil {
 		t.Fatalf("built-in engine: %v", err)
 	}
 	data, _ := os.ReadFile(filepath.Join(root, "pkg-1.2.3", "hello.txt"))
@@ -343,16 +343,16 @@ func TestPlatformsManifestFiltersEntries(t *testing.T) {
 
 func TestResolveSourceRootFallsBackToSourceDir(t *testing.T) {
 	root := t.TempDir() // empty tree
-	patch := filepath.Join(t.TempDir(), "p.patch")
-	if err := os.WriteFile(patch, []byte(samplePatch), 0o644); err != nil {
+	patchFile := filepath.Join(t.TempDir(), "p.patch")
+	if err := os.WriteFile(patchFile, []byte(samplePatch), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := repository.ResolveSourceRoot(patch, root)
+	got, err := patch.ResolveSourceRoot(patchFile, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != root {
-		t.Errorf("repository.ResolveSourceRoot = %q, want fallback %q", got, root)
+		t.Errorf("patch.ResolveSourceRoot = %q, want fallback %q", got, root)
 	}
 }
 
@@ -372,7 +372,7 @@ func TestFirstDiffTarget(t *testing.T) {
 			if err := os.WriteFile(p, []byte(tc.diff), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			got, err := repository.FirstDiffTarget(p)
+			got, err := patch.FirstDiffTarget(p)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("want error, got %q", got)
@@ -380,7 +380,7 @@ func TestFirstDiffTarget(t *testing.T) {
 				return
 			}
 			if err != nil || got != tc.want {
-				t.Fatalf("repository.FirstDiffTarget = %q, %v; want %q", got, err, tc.want)
+				t.Fatalf("patch.FirstDiffTarget = %q, %v; want %q", got, err, tc.want)
 			}
 		})
 	}
@@ -399,8 +399,8 @@ func TestDirRangeExpr(t *testing.T) {
 		{"6.9.9-6.9.10", ">=6.9.9,<6.9.10"},
 	}
 	for _, tt := range tests {
-		if got := repository.DirRangeExpr(tt.dir); got != tt.want {
-			t.Errorf("repository.DirRangeExpr(%q) = %q, want %q", tt.dir, got, tt.want)
+		if got := patch.DirRangeExpr(tt.dir); got != tt.want {
+			t.Errorf("patch.DirRangeExpr(%q) = %q, want %q", tt.dir, got, tt.want)
 		}
 	}
 }

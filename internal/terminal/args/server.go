@@ -8,21 +8,19 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/supanadit/phpv/pkg/progress"
-
-	webidentity "github.com/supanadit/phpv/pkg/webidentity"
-
-	vsn "github.com/supanadit/phpv/pkg/version"
-
 	"github.com/spf13/cobra"
 	"github.com/supanadit/phpv/domain"
+	"github.com/supanadit/phpv/internal/replace"
 	"github.com/supanadit/phpv/pkg/compiler"
+	"github.com/supanadit/phpv/pkg/progress"
+	vsn "github.com/supanadit/phpv/pkg/version"
+	"github.com/supanadit/phpv/pkg/webidentity"
 )
 
 // ServerManagerDeps adapts the PHPHandler's services to webserver.Manager.
 // Built lazily so command construction stays cheap.
 func (h *PHPHandler) serverManager() (ServerManager, error) {
-	root := resolvePHPVRootForServer()
+	root := resolveRoot()
 	m := h.serverMgrFn(ServerManagerDeps{
 		Root:           root,
 		ResolveVersion: h.resolveServerPHPVersion,
@@ -130,21 +128,10 @@ type rebuildSpec struct {
 func (h *PHPHandler) rebuildServer(ctx context.Context, spec rebuildSpec) error {
 	name, version, verbose, jobs, tc, progress := spec.name, spec.version, spec.verbose, spec.jobs, spec.tc, spec.progress
 	prefix := h.siloSvc.PackagePrefix(name, version)
-	bak := prefix + ".bak"
-	_ = os.RemoveAll(bak)
-	if _, err := os.Stat(prefix); err == nil {
-		if err := os.Rename(prefix, bak); err != nil {
-			return err
-		}
-	}
-	_, err := h.serverAsbl.AssembleServer(ctx, domain.ServerAssembleSpec{Name: name, Version: version, Verbose: verbose, Jobs: jobs, TC: domainToolchain(tc), Progress: progress})
-	if err != nil {
-		_ = os.RemoveAll(prefix)
-		_ = os.Rename(bak, prefix)
+	return replace.Dir(prefix, func() error {
+		_, err := h.serverAsbl.AssembleServer(ctx, domain.ServerAssembleSpec{Name: name, Version: version, Verbose: verbose, Jobs: jobs, TC: domainToolchain(tc), Progress: progress})
 		return err
-	}
-	_ = os.RemoveAll(bak)
-	return nil
+	})
 }
 
 // resolveServerPHPVersion resolves the PHP version a server run is pinned to.
@@ -159,7 +146,7 @@ func (h *PHPHandler) resolveServerPHPVersion(constraint string) (string, error) 
 // installed server packages. Empty constraint picks: config default → newest
 // installed. Unknown/missing servers produce actionable errors.
 func (h *PHPHandler) resolveInstalledServerVersion(server, constraint string) (string, error) {
-	pkgDir := filepath.Join(resolvePHPVRootForServer(), "packages", server)
+	pkgDir := filepath.Join(resolveRoot(), "packages", server)
 	entries, err := os.ReadDir(pkgDir)
 	if err != nil || len(entries) == 0 {
 		return "", fmt.Errorf("%s is not installed (run: phpv server install %s)", server, server)
@@ -174,8 +161,10 @@ func (h *PHPHandler) resolveInstalledServerVersion(server, constraint string) (s
 		// The configured server_version belongs to the configured server;
 		// never apply it to a server chosen by other means (flag override
 		// or first-installed fallback).
-		if cfgServer, _ := h.configSvc.Get("server"); cfgServer == server {
-			constraint, _ = h.configSvc.Get("server_version")
+		if cfgServer, err := h.configSvc.Get("server"); err == nil && cfgServer == server {
+			if cfgVer, err := h.configSvc.Get("server_version"); err == nil {
+				constraint = cfgVer
+			}
 		}
 	}
 	if constraint == "" {
@@ -206,11 +195,6 @@ func (h *PHPHandler) resolveInstalledServerVersion(server, constraint string) (s
 func (h *PHPHandler) compilerName() string {
 	name, _ := h.configSvc.Get("compiler")
 	return name
-}
-
-// resolvePHPVRootForServer returns the phpv root used for server state.
-func resolvePHPVRootForServer() string {
-	return resolveRoot()
 }
 
 func (h *PHPHandler) serverCmd() *cobra.Command {

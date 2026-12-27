@@ -3,7 +3,9 @@ package assembler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,7 +29,7 @@ func (s *Service) assembleWindowsBinary(ctx context.Context, exactVersion, prefi
 	}
 
 	emit("download", fmt.Sprintf("Downloading PHP %s (%s)...", exactVersion, strings.ToUpper(ts)))
-	downloaded, err := s.silo.DownloadURL(url, checksumType, sha256)
+	downloaded, err := s.silo.DownloadURL(ctx, url, checksumType, sha256)
 	if err != nil {
 		return nil, fmt.Errorf("download windows php %s: %w", exactVersion, err)
 	}
@@ -38,7 +40,7 @@ func (s *Service) assembleWindowsBinary(ctx context.Context, exactVersion, prefi
 	// (which skips non-empty destination directories). The caller's defer
 	// recreates .state on failure.
 	_ = os.RemoveAll(prefix)
-	extracted, err := s.silo.Extract(archivePath, prefix)
+	extracted, err := s.silo.Extract(ctx, archivePath, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("extract windows php %s: %w", exactVersion, err)
 	}
@@ -52,8 +54,12 @@ func (s *Service) assembleWindowsBinary(ctx context.Context, exactVersion, prefi
 		"thread_safety": ts,
 		"arch":          runtime.GOARCH,
 	}
-	if data, err := json.MarshalIndent(meta, "", "  "); err == nil {
-		_ = os.WriteFile(filepath.Join(prefix, ".build-meta.json"), data, 0o644)
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode build metadata: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(prefix, ".build-meta.json"), data, 0o644); err != nil {
+		return nil, fmt.Errorf("write build metadata: %w", err)
 	}
 
 	emit("done", fmt.Sprintf("PHP %s (%s) installed at %s", exactVersion, strings.ToUpper(ts), prefix))
@@ -71,14 +77,14 @@ func (s *Service) assembleWindowsBinary(ctx context.Context, exactVersion, prefi
 
 func configureWindowsPHPIni(prefix string, extensions []string) error {
 	iniPath := filepath.Join(prefix, "php.ini")
-	if _, err := os.Stat(iniPath); os.IsNotExist(err) {
+	if _, err := os.Stat(iniPath); errors.Is(err, fs.ErrNotExist) {
 		src := filepath.Join(prefix, "php.ini-development")
-		if _, err := os.Stat(src); os.IsNotExist(err) {
+		if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
 			src = filepath.Join(prefix, "php.ini-production")
 		}
 		data, err := os.ReadFile(src)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err
@@ -102,7 +108,7 @@ func configureWindowsPHPIni(prefix string, extensions []string) error {
 			continue
 		}
 		dllPath := filepath.Join(prefix, "ext", "php_"+ext+".dll")
-		if _, err := os.Stat(dllPath); os.IsNotExist(err) {
+		if _, err := os.Stat(dllPath); errors.Is(err, fs.ErrNotExist) {
 			continue // built-in on Windows
 		}
 

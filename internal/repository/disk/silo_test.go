@@ -4,9 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/supanadit/phpv/internal/repository"
+	"github.com/supanadit/phpv/internal/paths"
 )
 
 func newTestServer(content string) *httptest.Server {
@@ -32,6 +35,11 @@ func sha256Hex(content string) string {
 	return hex.EncodeToString(h[:])
 }
 
+func urlHashPrefix(url string) string {
+	h := sha256.Sum256([]byte(url))
+	return hex.EncodeToString(h[:6])
+}
+
 func TestSiloRepository_Download_NoChecksum(t *testing.T) {
 	server := newTestServer("hello world")
 	defer server.Close()
@@ -40,7 +48,7 @@ func TestSiloRepository_Download_NoChecksum(t *testing.T) {
 	repo := NewSiloRepository()
 	repo.baseDir = dir
 
-	if _, err := repo.Download(server.URL+"/package.tar.gz", "", ""); err != nil {
+	if _, err := repo.Download(context.Background(), server.URL+"/package.tar.gz", "", ""); err != nil {
 		t.Fatalf("Download returned error: %v", err)
 	}
 
@@ -63,7 +71,7 @@ func TestSiloRepository_Download_WithValidChecksum(t *testing.T) {
 	repo.baseDir = dir
 
 	want := sha256Hex(content)
-	if _, err := repo.Download(server.URL+"/file.tar.gz", "sha256", want); err != nil {
+	if _, err := repo.Download(context.Background(), server.URL+"/file.tar.gz", "sha256", want); err != nil {
 		t.Fatalf("Download with valid checksum returned error: %v", err)
 	}
 
@@ -85,17 +93,17 @@ func TestSiloRepository_Download_WithInvalidChecksum(t *testing.T) {
 	repo := NewSiloRepository()
 	repo.baseDir = dir
 
-	_, err := repo.Download(server.URL+"/bad.tar.gz", "sha256", "deadbeef")
+	_, err := repo.Download(context.Background(), server.URL+"/bad.tar.gz", "sha256", "deadbeef")
 	if err == nil {
 		t.Fatal("Download with invalid checksum expected error, got nil")
 	}
 
 	// The temp .part file should have been cleaned up and the final file
 	// should not exist.
-	if _, statErr := os.Stat(filepath.Join(dir, "bad.tar.gz")); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(dir, "bad.tar.gz")); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("final file should not exist after checksum mismatch, statErr = %v", statErr)
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, "bad.tar.gz.part")); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(dir, "bad.tar.gz.part")); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("temp .part file should not exist after checksum mismatch, statErr = %v", statErr)
 	}
 }
@@ -110,7 +118,7 @@ func TestSiloRepository_Download_HTTLError(t *testing.T) {
 	repo := NewSiloRepository()
 	repo.baseDir = dir
 
-	if _, err := repo.Download(server.URL+"/missing.tar.gz", "", ""); err == nil {
+	if _, err := repo.Download(context.Background(), server.URL+"/missing.tar.gz", "", ""); err == nil {
 		t.Fatal("Download with 404 status expected error, got nil")
 	}
 }
@@ -125,7 +133,7 @@ func TestSiloRepository_Download_CreatesBaseDir(t *testing.T) {
 	repo := NewSiloRepository()
 	repo.baseDir = nested
 
-	if _, err := repo.Download(server.URL+"/nested.tar.gz", "", ""); err != nil {
+	if _, err := repo.Download(context.Background(), server.URL+"/nested.tar.gz", "", ""); err != nil {
 		t.Fatalf("Download returned error: %v", err)
 	}
 
@@ -143,7 +151,7 @@ func TestSiloRepository_Download_UnsupportedChecksum(t *testing.T) {
 	repo := NewSiloRepository()
 	repo.baseDir = dir
 
-	if _, err := repo.Download(server.URL+"/file.tar.gz", "md5", "abc"); err == nil {
+	if _, err := repo.Download(context.Background(), server.URL+"/file.tar.gz", "md5", "abc"); err == nil {
 		t.Fatal("Download with unsupported checksum type expected error, got nil")
 	}
 }
@@ -179,7 +187,7 @@ func TestSiloRepository_Download_SkipExisting(t *testing.T) {
 	server2 := newTestServer("different content")
 	defer server2.Close()
 
-	if _, err := repo.Download(server2.URL+"/package.tar.gz", "", ""); err != nil {
+	if _, err := repo.Download(context.Background(), server2.URL+"/package.tar.gz", "", ""); err != nil {
 		t.Fatalf("Download returned error: %v", err)
 	}
 
@@ -208,7 +216,7 @@ func TestSiloRepository_Download_SkipEmptyFileRedownloads(t *testing.T) {
 		t.Fatalf("pre-create empty file: %v", err)
 	}
 
-	if _, err := repo.Download(server.URL+"/package.tar.gz", "", ""); err != nil {
+	if _, err := repo.Download(context.Background(), server.URL+"/package.tar.gz", "", ""); err != nil {
 		t.Fatalf("Download returned error: %v", err)
 	}
 
@@ -230,18 +238,20 @@ func TestSiloRepository_Download_StalePartFileRemoved(t *testing.T) {
 	repo := NewSiloRepository()
 	repo.baseDir = dir
 
+	url := server.URL + "/package.tar.gz"
+	part := filepath.Join(dir, "package.tar.gz."+urlHashPrefix(url)+".part")
+
 	// Simulate a stale .part file from a previous interrupted run.
-	partPath := filepath.Join(dir, "package.tar.gz.part")
-	if err := os.WriteFile(partPath, []byte("incomplete"), 0644); err != nil {
+	if err := os.WriteFile(part, []byte("incomplete"), 0644); err != nil {
 		t.Fatalf("create stale .part: %v", err)
 	}
 
-	if _, err := repo.Download(server.URL+"/package.tar.gz", "", ""); err != nil {
+	if _, err := repo.Download(context.Background(), url, "", ""); err != nil {
 		t.Fatalf("Download returned error: %v", err)
 	}
 
 	// Stale .part should be gone.
-	if _, err := os.Stat(partPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(part); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("stale .part file should be removed, statErr = %v", err)
 	}
 
@@ -264,12 +274,13 @@ func TestSiloRepository_Download_NoPartFileOnSuccess(t *testing.T) {
 	repo := NewSiloRepository()
 	repo.baseDir = dir
 
-	if _, err := repo.Download(server.URL+"/package.tar.gz", "", ""); err != nil {
+	url := server.URL + "/package.tar.gz"
+	if _, err := repo.Download(context.Background(), url, "", ""); err != nil {
 		t.Fatalf("Download returned error: %v", err)
 	}
 
-	partPath := filepath.Join(dir, "package.tar.gz.part")
-	if _, err := os.Stat(partPath); !os.IsNotExist(err) {
+	part := filepath.Join(dir, "package.tar.gz."+urlHashPrefix(url)+".part")
+	if _, err := os.Stat(part); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf(".part file should not exist after successful download")
 	}
 }
@@ -318,12 +329,12 @@ func TestSiloRepository_Extract_TruncatedGzipRejected(t *testing.T) {
 
 	destDir := filepath.Join(t.TempDir(), "pkg")
 	repo := NewSiloRepository()
-	if _, err := repo.Extract(archivePath, destDir); err == nil {
+	if _, err := repo.Extract(context.Background(), archivePath, destDir); err == nil {
 		t.Fatal("Extract of truncated .tar.gz expected error, got nil")
 	}
 
 	// The destination must not exist — a partial tree must never be committed.
-	if _, err := os.Stat(destDir); !os.IsNotExist(err) {
+	if _, err := os.Stat(destDir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("destDir should not exist after truncated extraction, statErr = %v", err)
 	}
 }
@@ -353,14 +364,14 @@ func TestSiloRepository_Download_TruncatedContentLength(t *testing.T) {
 	repo.baseDir = dir
 
 	url := "http://" + ln.Addr().String() + "/pkg.tar.gz"
-	if _, err := repo.Download(url, "", ""); err == nil {
+	if _, err := repo.Download(context.Background(), url, "", ""); err == nil {
 		t.Fatal("Download of truncated body expected error, got nil")
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, "pkg.tar.gz")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "pkg.tar.gz")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("final file should not exist after truncated download, statErr = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "pkg.tar.gz.part")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "pkg.tar.gz.part")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf(".part file should not exist after truncated download, statErr = %v", err)
 	}
 }
@@ -384,7 +395,7 @@ func TestSiloRepository_Download_CorruptCachedFileRedownloads(t *testing.T) {
 	}
 
 	want := sha256Hex(content)
-	if _, err := repo.Download(server.URL+"/pkg.tar.gz", "sha256", want); err != nil {
+	if _, err := repo.Download(context.Background(), server.URL+"/pkg.tar.gz", "sha256", want); err != nil {
 		t.Fatalf("Download returned error: %v", err)
 	}
 
@@ -416,7 +427,7 @@ func TestSiloRepository_Download_ValidCachedFileSkipped(t *testing.T) {
 	defer server.Close()
 
 	want := sha256Hex(content)
-	if _, err := repo.Download(server.URL+"/pkg.tar.gz", "sha256", want); err != nil {
+	if _, err := repo.Download(context.Background(), server.URL+"/pkg.tar.gz", "sha256", want); err != nil {
 		t.Fatalf("Download returned error: %v", err)
 	}
 
@@ -468,7 +479,7 @@ func TestSiloRepository_Extract_PreservesMtime(t *testing.T) {
 
 	destDir := filepath.Join(t.TempDir(), "pkg")
 	repo := NewSiloRepository()
-	if _, err := repo.Extract(archivePath, destDir); err != nil {
+	if _, err := repo.Extract(context.Background(), archivePath, destDir); err != nil {
 		t.Fatalf("Extract returned error: %v", err)
 	}
 
@@ -518,7 +529,7 @@ func TestSiloRepository_ExtractXz_TempFile(t *testing.T) {
 
 	destDir := filepath.Join(t.TempDir(), "pkg")
 	repo := NewSiloRepository()
-	if _, err := repo.Extract(archivePath, destDir); err != nil {
+	if _, err := repo.Extract(context.Background(), archivePath, destDir); err != nil {
 		t.Fatalf("Extract (.tar.xz) returned error: %v", err)
 	}
 
@@ -723,34 +734,34 @@ func TestSiloPaths_WithPHPVRoot(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PHPV_ROOT", dir)
 
-	if got := repository.RootPath(); got != dir {
+	if got := paths.RootPath(); got != dir {
 		t.Fatalf("RootPath = %q, want %q", got, dir)
 	}
-	if got := repository.CachePath(); got != filepath.Join(dir, "caches") {
+	if got := paths.CachePath(); got != filepath.Join(dir, "caches") {
 		t.Fatalf("CachePath = %q, want %q", got, filepath.Join(dir, "caches"))
 	}
-	if got := repository.SourcesPath(); got != filepath.Join(dir, "sources") {
+	if got := paths.SourcesPath(); got != filepath.Join(dir, "sources") {
 		t.Fatalf("SourcesPath = %q, want %q", got, filepath.Join(dir, "sources"))
 	}
-	if got := repository.SourcePath("php", "8.4.0"); got != filepath.Join(dir, "sources", "php", "8.4.0") {
+	if got := paths.SourcePath("php", "8.4.0"); got != filepath.Join(dir, "sources", "php", "8.4.0") {
 		t.Fatalf("SourcePath = %q, want %q", got, filepath.Join(dir, "sources", "php", "8.4.0"))
 	}
-	if got := repository.VersionPath("8.4.0"); got != filepath.Join(dir, "versions", "8.4.0") {
+	if got := paths.VersionPath("8.4.0"); got != filepath.Join(dir, "versions", "8.4.0") {
 		t.Fatalf("VersionPath = %q, want %q", got, filepath.Join(dir, "versions", "8.4.0"))
 	}
-	if got := repository.PHPOutputPath("8.4.0"); got != filepath.Join(dir, "packages", "php", "8.4.0") {
+	if got := paths.PHPOutputPath("8.4.0"); got != filepath.Join(dir, "packages", "php", "8.4.0") {
 		t.Fatalf("PHPOutputPath = %q, want %q", got, filepath.Join(dir, "packages", "php", "8.4.0"))
 	}
-	if got := repository.PackagePrefix("openssl", "1.1.1w"); got != filepath.Join(dir, "packages", "openssl", "1.1.1w") {
+	if got := paths.PackagePrefix("openssl", "1.1.1w"); got != filepath.Join(dir, "packages", "openssl", "1.1.1w") {
 		t.Fatalf("PackagePrefix = %q, want %q", got, filepath.Join(dir, "packages", "openssl", "1.1.1w"))
 	}
-	if got := repository.BinPath(); got != filepath.Join(dir, "bin") {
+	if got := paths.BinPath(); got != filepath.Join(dir, "bin") {
 		t.Fatalf("BinPath = %q, want %q", got, filepath.Join(dir, "bin"))
 	}
-	if got := repository.PackageStatePath("php", "8.4.0"); got != filepath.Join(dir, "packages", "php", "8.4.0", ".state") {
+	if got := paths.PackageStatePath("php", "8.4.0"); got != filepath.Join(dir, "packages", "php", "8.4.0", ".state") {
 		t.Fatalf("PackageStatePath = %q, want %q", got, filepath.Join(dir, "packages", "php", "8.4.0", ".state"))
 	}
-	if got := repository.DefaultPath(); got != filepath.Join(dir, "default") {
+	if got := paths.DefaultPath(); got != filepath.Join(dir, "default") {
 		t.Fatalf("DefaultPath = %q, want %q", got, filepath.Join(dir, "default"))
 	}
 }
@@ -761,7 +772,7 @@ func TestSiloPaths_WithoutPHPVRoot(t *testing.T) {
 	t.Setenv("HOME", home)
 
 	expected := filepath.Join(home, ".phpv")
-	if got := repository.RootPath(); got != expected {
+	if got := paths.RootPath(); got != expected {
 		t.Fatalf("RootPath = %q, want %q", got, expected)
 	}
 }
@@ -775,8 +786,8 @@ func TestSiloPaths_StatePathCreatesDir(t *testing.T) {
 		t.Fatalf("MarkInProgress: %v", err)
 	}
 
-	stateFile := repository.PackageStatePath("php", "8.4.0")
-	if _, err := os.Stat(stateFile); os.IsNotExist(err) {
+	stateFile := paths.PackageStatePath("php", "8.4.0")
+	if _, err := os.Stat(stateFile); errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("state file %s should exist", stateFile)
 	}
 }

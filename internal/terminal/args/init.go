@@ -134,7 +134,8 @@ func detectShell() string {
 		}
 		return "bash"
 	}
-	name := strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe")
+	normalized := strings.ReplaceAll(shell, `\`, "/")
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(normalized)), ".exe")
 	switch name {
 	case "bash", "zsh", "fish", "pwsh", "ksh":
 		return name

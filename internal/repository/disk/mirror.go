@@ -9,12 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/supanadit/phpv/domain"
 )
 
 // PatchPublicationRepo is the GitHub repository publishing the patch tree.
 const PatchPublicationRepo = "supanadit/phpv"
+
+const patchRemoteTimeout = 2 * time.Minute
 
 // PatchRemote implements domain.RemoteFile against the publication
 // repository's main branch: the tree listing comes from the Git Trees
@@ -28,7 +31,11 @@ type PatchRemote struct {
 }
 
 func NewPatchRemote() *PatchRemote {
-	return &PatchRemote{httpClient: http.DefaultClient, repo: PatchPublicationRepo, branch: "main"}
+	return &PatchRemote{
+		httpClient: &http.Client{Timeout: patchRemoteTimeout},
+		repo:       PatchPublicationRepo,
+		branch:     "main",
+	}
 }
 
 // ListTree returns every patch-tree file at the branch's current HEAD

@@ -1,16 +1,22 @@
 package args
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
+
+const pharDownloadTimeout = 2 * time.Minute
 
 type pharDef struct {
 	Name string
@@ -122,7 +128,7 @@ func (h *PHPHandler) pharInstall(cmd *cobra.Command, args []string) error {
 
 	pharPath := filepath.Join(pharDir, name+".phar")
 	fmt.Printf("Downloading %s...\n", def.URL)
-	if err := downloadFile(def.URL, pharPath); err != nil {
+	if err := downloadFile(cmd.Context(), def.URL, pharPath); err != nil {
 		return fmt.Errorf("download %s: %w", name, err)
 	}
 
@@ -152,7 +158,7 @@ func (h *PHPHandler) pharList(cmd *cobra.Command, args []string) error {
 
 	entries, err := os.ReadDir(pharDir)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			if jsonFlag {
 				type pharListEntry struct {
 					Name string `json:"name"`
@@ -215,7 +221,7 @@ func (h *PHPHandler) pharWhich(cmd *cobra.Command, args []string) error {
 
 	prefix := h.siloSvc.PackagePrefix("php", version)
 	pharPath := filepath.Join(prefix, "phar", name+".phar")
-	if _, err := os.Stat(pharPath); os.IsNotExist(err) {
+	if _, err := os.Stat(pharPath); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s not installed for PHP %s. Run `phpv phar install %s` first", name, version, name)
 	}
 	fmt.Println(pharPath)
@@ -253,7 +259,7 @@ func (h *PHPHandler) pharUpdate(cmd *cobra.Command, args []string) error {
 
 	pharPath := filepath.Join(pharDir, name+".phar")
 	fmt.Printf("Downloading %s...\n", def.URL)
-	if err := downloadFile(def.URL, pharPath); err != nil {
+	if err := downloadFile(cmd.Context(), def.URL, pharPath); err != nil {
 		return fmt.Errorf("download %s: %w", name, err)
 	}
 
@@ -266,14 +272,19 @@ func (h *PHPHandler) pharUpdate(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func downloadFile(url, dest string) error {
+func downloadFile(ctx context.Context, url, dest string) error {
 	out, err := os.Create(dest)
 	if err != nil {
 		return err
 	}
 	defer out.Close()
 
-	resp, err := http.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: pharDownloadTimeout}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

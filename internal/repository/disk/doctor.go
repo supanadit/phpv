@@ -2,6 +2,8 @@ package disk
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,7 +93,7 @@ func (r *DoctorRepository) GetInstallState(root, version string) (domain.Install
 // version can be read. A missing manifest is not an error.
 func (r *DoctorRepository) ExtensionManifestReadable(root, version string) error {
 	manifestPath := filepath.Join(root, "packages", "php", version, "extensions.json")
-	if _, err := os.Stat(manifestPath); os.IsNotExist(err) {
+	if _, err := os.Stat(manifestPath); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	_, err := os.ReadFile(manifestPath)
@@ -105,7 +107,7 @@ func (r *DoctorRepository) ListInstalledExtensions(root, version string) ([]stri
 	manifestPath := filepath.Join(root, "packages", "php", version, "extensions.json")
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, err

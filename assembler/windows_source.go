@@ -93,12 +93,12 @@ func (s *Service) assembleWindowsFromSource(ctx context.Context, exactVersion, p
 	tag := windowsCompilerTag(exactVersion)
 
 	emit("download", "Ensuring php-sdk-binary-tools...")
-	if _, err := s.silo.DownloadURL(phpSDKArchiveURL, "", ""); err != nil {
+	if _, err := s.silo.DownloadURL(ctx, phpSDKArchiveURL, "", ""); err != nil {
 		return nil, fmt.Errorf("download php-sdk-binary-tools: %w", err)
 	}
 	sdkArchive := filepath.Join(cacheDir(), filepath.Base(phpSDKArchiveURL))
 	sdkDir := filepath.Join(filepath.Dir(cacheDir()), "tools", "php-sdk")
-	if _, err := s.silo.Extract(sdkArchive, sdkDir); err != nil {
+	if _, err := s.silo.Extract(ctx, sdkArchive, sdkDir); err != nil {
 		return nil, fmt.Errorf("extract php-sdk-binary-tools: %w", err)
 	}
 
@@ -114,7 +114,7 @@ func (s *Service) assembleWindowsFromSource(ctx context.Context, exactVersion, p
 		checksumType = "sha256"
 	}
 	emit("download", fmt.Sprintf("Downloading PHP %s source...", exactVersion))
-	downloaded, err := s.silo.DownloadURL(srcURL, checksumType, srcSHA)
+	downloaded, err := s.silo.DownloadURL(ctx, srcURL, checksumType, srcSHA)
 	if err != nil {
 		return nil, fmt.Errorf("download php source %s: %w", exactVersion, err)
 	}
@@ -122,7 +122,7 @@ func (s *Service) assembleWindowsFromSource(ctx context.Context, exactVersion, p
 	emit("extract", fmt.Sprintf("Extracting PHP %s source...", exactVersion))
 	srcArchive := filepath.Join(cacheDir(), filepath.Base(srcURL))
 	srcExtractDir := s.silo.SourcePath("php", exactVersion)
-	extracted, err := s.silo.Extract(srcArchive, srcExtractDir)
+	extracted, err := s.silo.Extract(ctx, srcArchive, srcExtractDir)
 	if err != nil {
 		return nil, fmt.Errorf("extract php source %s: %w", exactVersion, err)
 	}
@@ -190,8 +190,12 @@ func (s *Service) assembleWindowsFromSource(ctx context.Context, exactVersion, p
 		"compiler":      "msvc",
 		"arch":          runtime.GOARCH,
 	}
-	if data, err := json.MarshalIndent(meta, "", "  "); err == nil {
-		_ = os.WriteFile(filepath.Join(prefix, ".build-meta.json"), data, 0o644)
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode build metadata: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(prefix, ".build-meta.json"), data, 0o644); err != nil {
+		return nil, fmt.Errorf("write build metadata: %w", err)
 	}
 
 	emit("done", fmt.Sprintf("PHP %s (%s) compiled and installed at %s", exactVersion, strings.ToUpper(ts), prefix))
@@ -209,7 +213,7 @@ func (s *Service) assembleWindowsFromSource(ctx context.Context, exactVersion, p
 
 func findFileByName(root, targetName string) string {
 	var found string
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -219,5 +223,8 @@ func findFileByName(root, targetName string) string {
 		}
 		return nil
 	})
+	if err != nil {
+		return ""
+	}
 	return found
 }

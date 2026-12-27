@@ -9,16 +9,26 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/supanadit/phpv/domain"
 )
 
+const (
+	releaseAPIRequestTimeout = 30 * time.Second
+	releaseDownloadTimeout   = 10 * time.Minute
+)
+
 type UpdateRepository struct {
-	httpClient *http.Client
+	httpClient     *http.Client
+	downloadClient *http.Client
 }
 
 func NewUpdateRepository() *UpdateRepository {
-	return &UpdateRepository{httpClient: http.DefaultClient}
+	return &UpdateRepository{
+		httpClient:     &http.Client{Timeout: releaseAPIRequestTimeout},
+		downloadClient: &http.Client{Timeout: releaseDownloadTimeout},
+	}
 }
 
 func (r *UpdateRepository) FetchLatestRelease() (domain.Release, error) {
@@ -67,7 +77,7 @@ func (r *UpdateRepository) DownloadFile(ctx context.Context, url, destPath strin
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := r.httpClient.Do(req)
+	resp, err := r.downloadClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
 	}

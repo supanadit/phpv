@@ -1,6 +1,8 @@
 package launchers
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,7 +212,7 @@ func TestWriteAll_CreatesAllShims(t *testing.T) {
 	expected := []string{"php", "phpize", "php-config", "php-cgi", "phpdbg"}
 	for _, name := range expected {
 		path := filepath.Join(dir, name)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("shim %s not created", name)
 		}
 	}
@@ -242,7 +244,7 @@ func TestWritePhar(t *testing.T) {
 		t.Fatalf("WritePhar: %v", err)
 	}
 	path := filepath.Join(dir, "composer")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("phar shim not created")
 	}
 }
@@ -321,11 +323,11 @@ func TestRegenerateAll_VendorBinShims(t *testing.T) {
 	}
 
 	for _, name := range []string{"php", "composer", "laravel"} {
-		if _, err := os.Stat(filepath.Join(s.bin, name)); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(s.bin, name)); errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("shim %s not created", name)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(s.bin, "some-shell-tool")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(s.bin, "some-shell-tool")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("non-PHP vendor bin should not get a shim")
 	}
 
@@ -408,13 +410,13 @@ func TestRegenerateAll_PruneStaleShims(t *testing.T) {
 		t.Fatalf("RegenerateAll: %v", err)
 	}
 
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("orphaned phpv-generated shim should be pruned")
 	}
-	if _, err := os.Stat(phpvBin); os.IsNotExist(err) {
+	if _, err := os.Stat(phpvBin); errors.Is(err, fs.ErrNotExist) {
 		t.Error("phpv binary must never be pruned")
 	}
-	if _, err := os.Stat(userFile); os.IsNotExist(err) {
+	if _, err := os.Stat(userFile); errors.Is(err, fs.ErrNotExist) {
 		t.Error("non-phpv files in bin dir must never be pruned")
 	}
 }

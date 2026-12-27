@@ -4,28 +4,36 @@ import (
 	"archive/tar"
 	"compress/bzip2"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/supanadit/phpv/domain"
-	"github.com/supanadit/phpv/internal/repository"
+	"github.com/supanadit/phpv/internal/archive"
+	"github.com/supanadit/phpv/internal/paths"
 )
 
-// downloadClient has a finite timeout so a stalled download fails instead of
-// hanging the whole install. Generous enough for large archives (PHP source,
-// ICU) but prevents an unreachable URL from blocking forever.
+// siloDownloadTimeout has a finite timeout so a stalled download fails instead
+// of hanging the whole install. Generous enough for large archives (PHP
+// source, ICU) but prevents an unreachable URL from blocking forever.
+const siloDownloadTimeout = 5 * time.Minute
 
 // SiloRepository is a disk-backed implementation of silo.SiloRepository.
 // It downloads files via HTTP and stores them in baseDir. When a checksum
 // is provided the downloaded file is verified before being committed to its
 // final location so that corrupt or mismatched files never reach the silo.
 type SiloRepository struct {
-	baseDir string
-	root    string
+	baseDir    string
+	root       string
+	httpClient *http.Client
 }
 
 // NewSiloRepository creates a SiloRepository that stores downloaded files
@@ -33,8 +41,9 @@ type SiloRepository struct {
 // used as the base directory.
 func NewSiloRepository() *SiloRepository {
 	return &SiloRepository{
-		baseDir: repository.ResolveCacheDir(),
-		root:    repository.ResolveRoot(),
+		baseDir:    paths.ResolveCacheDir(),
+		root:       paths.ResolveRoot(),
+		httpClient: &http.Client{Timeout: siloDownloadTimeout},
 	}
 }
 
@@ -57,11 +66,11 @@ func NewSiloRepository() *SiloRepository {
 // Returns downloaded=true when the file was fetched from the network,
 // downloaded=false when the file already existed (skipped).
 // Download delegates to the shared archive downloader.
-func (s *SiloRepository) Download(url, checksumType, checksumValue string) (bool, error) {
-	return repository.DownloadArchive(s.baseDir, url, checksumType, checksumValue)
+func (s *SiloRepository) Download(ctx context.Context, url, checksumType, checksumValue string) (bool, error) {
+	return archive.Download(ctx, s.httpClient, s.baseDir, url, checksumType, checksumValue)
 }
 
-func (s *SiloRepository) Extract(archivePath string, destDir string) (extracted bool, err error) {
+func (s *SiloRepository) Extract(ctx context.Context, archivePath string, destDir string) (extracted bool, err error) {
 	// Skip: destination already exists with content.
 	if entries, err := os.ReadDir(destDir); err == nil && len(entries) > 0 {
 		return false, nil
@@ -104,7 +113,7 @@ func (s *SiloRepository) Extract(archivePath string, destDir string) (extracted 
 			// stdlib has no xz reader in compress — decompress via the xz
 			// binary to a temp file, then extract the tar stream normally.
 			f.Close()
-			return repository.ExtractXz(archivePath, tmpDir, destDir)
+			return archive.ExtractXz(ctx, archivePath, tmpDir, destDir)
 		} else if strings.HasSuffix(strings.ToLower(archivePath), ".tar.bz2") {
 			tarSource = bzip2.NewReader(f)
 		} else {
@@ -113,14 +122,14 @@ func (s *SiloRepository) Extract(archivePath string, destDir string) (extracted 
 		}
 	case ".zip":
 		f.Close()
-		return repository.ExtractZip(archivePath, tmpDir, destDir)
+		return archive.ExtractZip(archivePath, tmpDir, destDir)
 	default:
 		os.RemoveAll(tmpDir)
 		return false, fmt.Errorf("unsupported archive format: %s", archivePath)
 	}
 
 	// Extract tar entries into tmpDir.
-	if err := repository.ExtractTarEntries(tar.NewReader(tarSource), tmpDir); err != nil {
+	if err := archive.ExtractTar(tar.NewReader(tarSource), tmpDir); err != nil {
 		os.RemoveAll(tmpDir)
 		return false, fmt.Errorf("extract %s: %w", archivePath, err)
 	}
@@ -160,10 +169,10 @@ func (s *SiloRepository) GetSilo() domain.Silo {
 
 // GetState reads the install state for a package.
 func (s *SiloRepository) GetState(name, version string) (domain.InstallState, error) {
-	path := repository.PackageStatePath(name, version)
+	path := paths.PackageStatePath(name, version)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return domain.StateNone, nil
 		}
 		return domain.StateNone, err
@@ -174,7 +183,7 @@ func (s *SiloRepository) GetState(name, version string) (domain.InstallState, er
 
 // MarkInProgress marks a package installation as in-progress.
 func (s *SiloRepository) MarkInProgress(name, version string) error {
-	path := repository.PackageStatePath(name, version)
+	path := paths.PackageStatePath(name, version)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -183,23 +192,23 @@ func (s *SiloRepository) MarkInProgress(name, version string) error {
 
 // MarkComplete marks a package installation as complete.
 func (s *SiloRepository) MarkComplete(name, version string) error {
-	return os.WriteFile(repository.PackageStatePath(name, version), []byte("installed"), 0o644)
+	return os.WriteFile(paths.PackageStatePath(name, version), []byte("installed"), 0o644)
 }
 
 // MarkFailed marks a package installation as failed.
 func (s *SiloRepository) MarkFailed(name, version string) error {
-	return os.WriteFile(repository.PackageStatePath(name, version), []byte("failed"), 0o644)
+	return os.WriteFile(paths.PackageStatePath(name, version), []byte("failed"), 0o644)
 }
 
 func (s *SiloRepository) MarkInterrupted(name, version string) error {
-	return os.WriteFile(repository.PackageStatePath(name, version), []byte("interrupted"), 0o644)
+	return os.WriteFile(paths.PackageStatePath(name, version), []byte("interrupted"), 0o644)
 }
 
 // GetDefault reads the default PHP version.
 func (s *SiloRepository) GetDefault() (string, error) {
-	data, err := os.ReadFile(repository.DefaultPath())
+	data, err := os.ReadFile(paths.DefaultPath())
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return "", nil
 		}
 		return "", err
@@ -209,22 +218,22 @@ func (s *SiloRepository) GetDefault() (string, error) {
 
 // SetDefault writes the default PHP version.
 func (s *SiloRepository) SetDefault(version string) error {
-	return os.WriteFile(repository.DefaultPath(), []byte(version+"\n"), 0o644)
+	return os.WriteFile(paths.DefaultPath(), []byte(version+"\n"), 0o644)
 }
 
 // IsSystemMode returns true if the .phpv_system marker exists.
 func (s *SiloRepository) IsSystemMode() bool {
-	_, err := os.Stat(repository.SystemMarkerPath())
+	_, err := os.Stat(paths.SystemMarkerPath())
 	return err == nil
 }
 
 // SetSystemMode creates or removes the .phpv_system marker.
 func (s *SiloRepository) SetSystemMode(enabled bool) error {
-	path := repository.SystemMarkerPath()
+	path := paths.SystemMarkerPath()
 	if enabled {
 		return os.WriteFile(path, []byte{}, 0o644)
 	}
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return os.Remove(path)
@@ -232,35 +241,35 @@ func (s *SiloRepository) SetSystemMode(enabled bool) error {
 
 // PHPOutputPath returns the install prefix for a PHP version.
 func (s *SiloRepository) PHPOutputPath(phpVersion string) string {
-	return repository.PHPOutputPath(phpVersion)
+	return paths.PHPOutputPath(phpVersion)
 }
 
 // SourcePath returns the extracted source directory for a package.
 func (s *SiloRepository) SourcePath(pkg, version string) string {
-	return repository.SourcePath(pkg, version)
+	return paths.SourcePath(pkg, version)
 }
 
 // PackagePrefix returns the install prefix for any package.
 func (s *SiloRepository) PackagePrefix(name, version string) string {
-	return repository.PackagePrefix(name, version)
+	return paths.PackagePrefix(name, version)
 }
 
 // PECLArchivePath returns the download cache path for a PECL archive.
 func (s *SiloRepository) PECLArchivePath(name, version string) string {
-	return repository.PECLArchivePath(name, version)
+	return paths.PECLArchivePath(name, version)
 }
 
 // BuildLogPath returns the path to a build log file.
 func (s *SiloRepository) BuildLogPath(pkg, version, logName string) string {
-	return repository.BuildLogPath(pkg, version, logName)
+	return paths.BuildLogPath(pkg, version, logName)
 }
 
 // GetExtensionManifest reads the extension manifest for a PHP version.
 func (s *SiloRepository) GetExtensionManifest(phpVersion string) (*domain.ExtensionManifest, error) {
-	path := repository.ExtensionManifestPath(phpVersion)
+	path := paths.ExtensionManifestPath(phpVersion)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return &domain.ExtensionManifest{PHPVersion: phpVersion}, nil
 		}
 		return nil, err
@@ -274,7 +283,7 @@ func (s *SiloRepository) GetExtensionManifest(phpVersion string) (*domain.Extens
 
 // SaveExtensionManifest writes the extension manifest for a PHP version.
 func (s *SiloRepository) SaveExtensionManifest(phpVersion string, m *domain.ExtensionManifest) error {
-	path := repository.ExtensionManifestPath(phpVersion)
+	path := paths.ExtensionManifestPath(phpVersion)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

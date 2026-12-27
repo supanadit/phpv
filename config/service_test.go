@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -125,6 +126,31 @@ func TestList(t *testing.T) {
 	}
 	if len(lines) != len(knownKeys) {
 		t.Fatalf("List returned %d lines, want %d", len(lines), len(knownKeys))
+	}
+}
+
+func TestListIncludesServerSAPI(t *testing.T) {
+	s := newMockService()
+	if err := s.Set("server_sapi", "modphp"); err != nil {
+		t.Fatal(err)
+	}
+
+	lines, err := s.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "server_sapi") && strings.Contains(line, "modphp") {
+			return
+		}
+	}
+	t.Fatalf("List() did not show server_sapi=modphp: %v", lines)
+}
+
+func TestSetInvalidServerSAPI(t *testing.T) {
+	s := newMockService()
+	if err := s.Set("server_sapi", "cgi"); err == nil {
+		t.Fatal("Set server_sapi=cgi expected error")
 	}
 }
 

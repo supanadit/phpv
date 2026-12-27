@@ -3,6 +3,7 @@ package args
 import (
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/supanadit/phpv/pkg/progress"
@@ -62,12 +63,28 @@ func newProgressReporter() (progress.Func, func()) {
 		}
 	}()
 
-	return func(stage, message string) {
-			progressCh <- progressMsg{stage: stage, message: message}
-		}, func() {
-			close(progressCh)
-			<-doneCh
+	var mu sync.Mutex
+	stopped := false
+	emit := func(stage, message string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if stopped {
+			return
 		}
+		progressCh <- progressMsg{stage: stage, message: message}
+	}
+	stop := func() {
+		mu.Lock()
+		if stopped {
+			mu.Unlock()
+			return
+		}
+		stopped = true
+		close(progressCh)
+		mu.Unlock()
+		<-doneCh
+	}
+	return emit, stop
 }
 
 // stdoutIsTerminal reports whether stdout is an interactive terminal that can

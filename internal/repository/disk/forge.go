@@ -2,12 +2,14 @@ package disk
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/supanadit/phpv/internal/build"
+	"github.com/supanadit/phpv/internal/process"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-
-	"github.com/supanadit/phpv/internal/repository"
 
 	"github.com/supanadit/phpv/domain"
 
@@ -36,10 +38,14 @@ func (f *ForgeRepository) Build(ctx context.Context, req domain.BuildRequest) (b
 		return "", nil, fmt.Errorf("could not find source directory in %s", req.SourceDir)
 	}
 
-	repository.ChmodBuildScripts(srcPath)
-	repository.TouchAutotools(srcPath)
+	if err := build.ChmodBuildScripts(ctx, srcPath); err != nil {
+		return "", nil, err
+	}
+	if err := build.TouchAutotools(srcPath); err != nil {
+		return "", nil, err
+	}
 
-	strategy := repository.DetectStrategy(req.Name)
+	strategy := build.DetectStrategy(req.Name)
 
 	prefix := req.InstallPrefix
 	if prefix == "" {
@@ -86,7 +92,7 @@ func (f *ForgeRepository) Install(ctx context.Context, req domain.InstallRequest
 	// and install-cgi run concurrently, failing with "File exists".
 	install := exec.CommandContext(ctx, "make", "-j1", installTarget)
 	install.Dir = buildDir
-	repository.SetProcessGroup(install)
+	process.SetProcessGroup(install)
 	if verbose {
 		install.Stdout = os.Stdout
 		install.Stderr = os.Stderr
@@ -116,7 +122,7 @@ func (f *ForgeRepository) buildCMake(ctx context.Context, spec buildSpec) (strin
 	// path to an existing compiler tool". A changed install prefix would
 	// likewise silently keep the old one. Wipe the cache dir when it is
 	// stale; cmake regenerates it in milliseconds.
-	if err := repository.InvalidateStaleCMakeCache(buildDir, prefix); err != nil {
+	if err := build.InvalidateStaleCMakeCache(buildDir, prefix); err != nil {
 		return "", nil, fmt.Errorf("invalidate cmake cache %s: %w", name, err)
 	}
 
@@ -129,37 +135,39 @@ func (f *ForgeRepository) buildCMake(ctx context.Context, spec buildSpec) (strin
 
 	cmake := exec.CommandContext(ctx, "cmake", cmakeArgs...)
 	cmake.Dir = buildDir
-	cmake.Env = repository.MergeEnv(extraEnv)
-	if out, err := repository.RunCmd(ctx, cmake, verbose); err != nil {
+	cmake.Env = process.MergeEnv(extraEnv)
+	if out, err := process.RunCmd(ctx, cmake, verbose); err != nil {
 		return "", nil, fmt.Errorf("cmake %s: %w\n%s", name, err, out)
 	}
 
 	make := exec.CommandContext(ctx, "make", fmt.Sprintf("-j%d", jobs))
 	make.Dir = buildDir
-	make.Env = repository.MergeEnv(extraEnv)
-	if out, err := repository.RunCmd(ctx, make, verbose); err != nil {
+	make.Env = process.MergeEnv(extraEnv)
+	if out, err := process.RunCmd(ctx, make, verbose); err != nil {
 		return "", nil, fmt.Errorf("make %s: %w\n%s", name, err, out)
 	}
 
-	return buildDir, repository.ForgeEnv(prefix), nil
+	return buildDir, build.Env(prefix), nil
 }
 
 func (f *ForgeRepository) buildConfigure(ctx context.Context, spec buildSpec) (string, map[string]string, error) {
 	name, srcPath, extraEnv, extraFlags, prefix, verbose := spec.name, spec.srcPath, spec.extraEnv, spec.extraFlags, spec.prefix, spec.verbose
 
 	if name == "m4" {
-		if _, err := os.Stat(filepath.Join(srcPath, "configure")); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(srcPath, "configure")); errors.Is(err, fs.ErrNotExist) {
 			autoreconf := exec.CommandContext(ctx, "autoreconf", "-fi")
 			autoreconf.Dir = srcPath
-			autoreconf.Env = repository.MergeEnv(extraEnv)
-			if out, err := repository.RunCmd(ctx, autoreconf, verbose); err != nil {
+			autoreconf.Env = process.MergeEnv(extraEnv)
+			if out, err := process.RunCmd(ctx, autoreconf, verbose); err != nil {
 				return "", nil, fmt.Errorf("autoreconf %s: %w\n%s", name, err, out)
 			}
 		}
 	}
 
 	if name == "automake" {
-		repository.TouchAllGeneratedFiles(srcPath)
+		if err := build.TouchAllGeneratedFiles(srcPath); err != nil {
+			return "", nil, err
+		}
 	}
 
 	var configurePath string
@@ -191,25 +199,25 @@ func (f *ForgeRepository) buildConfigure(ctx context.Context, spec buildSpec) (s
 
 	var configure *exec.Cmd
 	if usePerl {
-		opensslTarget := repository.OpensslTarget()
+		opensslTarget := build.OpensslTarget()
 		perlArgs := []string{configurePath, opensslTarget}
 		for _, a := range args {
 			perlArgs = append(perlArgs, a)
 		}
 		configure = exec.CommandContext(ctx, "perl", perlArgs...)
 		configure.Dir = srcPath
-		configure.Env = repository.MergeEnv(extraEnv)
+		configure.Env = process.MergeEnv(extraEnv)
 	} else if useConfig {
 		configure = exec.CommandContext(ctx, "./config", args...)
 		configure.Dir = srcPath
-		configure.Env = repository.MergeEnv(extraEnv)
+		configure.Env = process.MergeEnv(extraEnv)
 	} else {
 		configure = exec.CommandContext(ctx, "./configure", args...)
 		configure.Dir = srcPath
-		configure.Env = repository.MergeEnv(extraEnv)
+		configure.Env = process.MergeEnv(extraEnv)
 	}
 
-	if out, err := repository.RunCmd(ctx, configure, verbose); err != nil {
+	if out, err := process.RunCmd(ctx, configure, verbose); err != nil {
 		return "", nil, fmt.Errorf("configure %s: %w\n%s", name, err, out)
 	}
 
@@ -217,7 +225,7 @@ func (f *ForgeRepository) buildConfigure(ctx context.Context, spec buildSpec) (s
 		return "", nil, err
 	}
 
-	return srcPath, repository.ForgeEnv(prefix), nil
+	return srcPath, build.Env(prefix), nil
 }
 
 func (f *ForgeRepository) buildAutogen(ctx context.Context, spec buildSpec) (string, map[string]string, error) {
@@ -225,8 +233,8 @@ func (f *ForgeRepository) buildAutogen(ctx context.Context, spec buildSpec) (str
 
 	autoreconf := exec.CommandContext(ctx, "autoreconf", "-fi")
 	autoreconf.Dir = srcPath
-	autoreconf.Env = repository.MergeEnv(extraEnv)
-	if out, err := repository.RunCmd(ctx, autoreconf, verbose); err != nil {
+	autoreconf.Env = process.MergeEnv(extraEnv)
+	if out, err := process.RunCmd(ctx, autoreconf, verbose); err != nil {
 		return "", nil, fmt.Errorf("autoreconf %s: %w\n%s", name, err, out)
 	}
 
@@ -235,8 +243,8 @@ func (f *ForgeRepository) buildAutogen(ctx context.Context, spec buildSpec) (str
 
 	configure := exec.CommandContext(ctx, "./configure", args...)
 	configure.Dir = srcPath
-	configure.Env = repository.MergeEnv(extraEnv)
-	if out, err := repository.RunCmd(ctx, configure, verbose); err != nil {
+	configure.Env = process.MergeEnv(extraEnv)
+	if out, err := process.RunCmd(ctx, configure, verbose); err != nil {
 		return "", nil, fmt.Errorf("configure %s: %w\n%s", name, err, out)
 	}
 
@@ -244,7 +252,7 @@ func (f *ForgeRepository) buildAutogen(ctx context.Context, spec buildSpec) (str
 		return "", nil, err
 	}
 
-	return srcPath, repository.ForgeEnv(prefix), nil
+	return srcPath, build.Env(prefix), nil
 }
 
 func (f *ForgeRepository) buildMakeOnly(ctx context.Context, spec buildSpec) (string, map[string]string, error) {
@@ -256,17 +264,17 @@ func (f *ForgeRepository) buildMakeOnly(ctx context.Context, spec buildSpec) (st
 		return "", nil, err
 	}
 
-	return srcPath, repository.ForgeEnv(prefix), nil
+	return srcPath, build.Env(prefix), nil
 }
 
 func runMake(ctx context.Context, spec buildSpec, srcPath string) error {
 	name, version, extraEnv, verbose, jobs := spec.name, spec.version, spec.extraEnv, spec.verbose, spec.jobs
-	args := repository.MakeArgs(name, version, jobs)
+	args := build.MakeArgs(name, version, jobs)
 
 	make := exec.CommandContext(ctx, "make", args...)
 	make.Dir = srcPath
-	make.Env = repository.MergeEnv(extraEnv)
-	if out, err := repository.RunCmd(ctx, make, verbose); err != nil {
+	make.Env = process.MergeEnv(extraEnv)
+	if out, err := process.RunCmd(ctx, make, verbose); err != nil {
 		return fmt.Errorf("make %s: %w\n%s", name, err, out)
 	}
 	return nil

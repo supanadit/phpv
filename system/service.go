@@ -151,7 +151,7 @@ func isInstalled(pm, name string) bool {
 
 // getVersion returns the installed version of a system package.
 // The returned format is normalized to "major.minor.patch" where possible,
-// so it can be used with repository.MatchVersionRange.
+// so it can be used with version.MatchVersionRange.
 func getVersion(pm, name string) string {
 	switch pm {
 	case "apt":
@@ -206,7 +206,7 @@ func getVersion(pm, name string) string {
 
 // normalizeVersion strips trailing distro-specific suffixes (e.g. "-1", "-r0",
 // "+deb12u1", "ubuntu1", ".el9") and returns a semver-ish string that
-// repository.MatchVersionRange can parse.
+// version.MatchVersionRange can parse.
 func normalizeVersion(v string) string {
 	if v == "" {
 		return ""

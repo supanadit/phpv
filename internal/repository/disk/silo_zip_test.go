@@ -3,6 +3,9 @@ package disk
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,7 +45,7 @@ func TestSiloRepository_Extract_Zip(t *testing.T) {
 	destDir := filepath.Join(dir, "out")
 	repo := NewSiloRepository()
 
-	extracted, err := repo.Extract(archivePath, destDir)
+	extracted, err := repo.Extract(context.Background(), archivePath, destDir)
 	if err != nil {
 		t.Fatalf("Extract returned error: %v", err)
 	}
@@ -56,12 +59,12 @@ func TestSiloRepository_Extract_Zip(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(destDir, "ext", "php_curl.dll")); err != nil || string(got) != "dll" {
 		t.Fatalf("ext/php_curl.dll = %q, err=%v", got, err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "escape.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "escape.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("path traversal file should not exist")
 	}
 
 	// Re-extracting to non-empty destDir should skip.
-	extracted2, err := repo.Extract(archivePath, destDir)
+	extracted2, err := repo.Extract(context.Background(), archivePath, destDir)
 	if err != nil {
 		t.Fatalf("second Extract returned error: %v", err)
 	}

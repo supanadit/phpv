@@ -1,6 +1,8 @@
 package launchers
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,7 +63,7 @@ func TestPruneStaleShims_PreservesPhpvExe(t *testing.T) {
 	if _, err := os.Stat(phpvExe); err != nil {
 		t.Fatalf("phpv.exe should be preserved: %v", err)
 	}
-	if _, err := os.Stat(staleCmd); !os.IsNotExist(err) {
+	if _, err := os.Stat(staleCmd); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("stale .cmd shim should be pruned")
 	}
 }

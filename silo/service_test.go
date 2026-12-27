@@ -1,6 +1,7 @@
 package silo
 
 import (
+	"context"
 	"testing"
 
 	"github.com/supanadit/phpv/domain"
@@ -17,10 +18,10 @@ type mockSiloRepo struct {
 	depPath       string
 }
 
-func (m *mockSiloRepo) Download(url, checksumType, checksumValue string) (bool, error) {
+func (m *mockSiloRepo) Download(ctx context.Context, url, checksumType, checksumValue string) (bool, error) {
 	return false, nil
 }
-func (m *mockSiloRepo) Extract(archivePath, destDir string) (bool, error) {
+func (m *mockSiloRepo) Extract(ctx context.Context, archivePath, destDir string) (bool, error) {
 	return false, nil
 }
 func (m *mockSiloRepo) GetSilo() domain.Silo {

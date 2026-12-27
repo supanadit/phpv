@@ -1,13 +1,13 @@
 package silo
 
 import (
+	"context"
+
 	"github.com/supanadit/phpv/domain"
 )
 
 // RegistryLookup resolves a package's download location. It is declared here
 // because silo consumes it; app/main.go injects the concrete registry service.
-//
-//go:generate mockery --name RegistryLookup
 type RegistryLookup interface {
 	Get(name, version string) (domain.Registry, error)
 }
@@ -21,8 +21,8 @@ type RegistryLookup interface {
 // Extract returns true when the archive was actually extracted, and false
 // when the source directory already existed (skipped).
 type SiloRepository interface {
-	Download(url string, checksumType string, checksumValue string) (downloaded bool, err error)
-	Extract(archivePath string, destDir string) (extracted bool, err error)
+	Download(ctx context.Context, url string, checksumType string, checksumValue string) (downloaded bool, err error)
+	Extract(ctx context.Context, archivePath string, destDir string) (extracted bool, err error)
 
 	// GetSilo returns the storage root.
 	GetSilo() domain.Silo
@@ -70,24 +70,24 @@ func NewService(sr SiloRepository, rr RegistryLookup) *Service {
 // then delegates the actual download to the SiloRepository. The registry
 // entry provides the download URL and, when available, the checksum used
 // to verify the integrity of the downloaded file.
-func (s *Service) Download(name string, version string) (bool, error) {
+func (s *Service) Download(ctx context.Context, name string, version string) (bool, error) {
 	r, err := s.registryRep.Get(name, version)
 	if err != nil {
 		return false, err
 	}
-	return s.siloRep.Download(r.URL, r.ChecksumType, r.ChecksumValue)
+	return s.siloRep.Download(ctx, r.URL, r.ChecksumType, r.ChecksumValue)
 }
 
 // DownloadURL downloads a file from the given URL with optional checksum
 // verification. This is the low-level method used by the assembler when
 // it already has the registry entry resolved.
-func (s *Service) DownloadURL(url, checksumType, checksumValue string) (bool, error) {
-	return s.siloRep.Download(url, checksumType, checksumValue)
+func (s *Service) DownloadURL(ctx context.Context, url, checksumType, checksumValue string) (bool, error) {
+	return s.siloRep.Download(ctx, url, checksumType, checksumValue)
 }
 
 // Extract extracts a downloaded archive into the destination directory.
-func (s *Service) Extract(archivePath, destDir string) (bool, error) {
-	return s.siloRep.Extract(archivePath, destDir)
+func (s *Service) Extract(ctx context.Context, archivePath, destDir string) (bool, error) {
+	return s.siloRep.Extract(ctx, archivePath, destDir)
 }
 
 // GetSilo returns the storage root.

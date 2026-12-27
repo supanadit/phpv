@@ -23,11 +23,13 @@ type mockSiloRepo struct {
 	root string
 }
 
-func (m *mockSiloRepo) Download(url, checksumType, checksumValue string) (bool, error) {
+func (m *mockSiloRepo) Download(ctx context.Context, url, checksumType, checksumValue string) (bool, error) {
 	return false, nil
 }
-func (m *mockSiloRepo) Extract(archivePath, destDir string) (bool, error) { return false, nil }
-func (m *mockSiloRepo) GetSilo() domain.Silo                              { return domain.Silo{} }
+func (m *mockSiloRepo) Extract(ctx context.Context, archivePath, destDir string) (bool, error) {
+	return false, nil
+}
+func (m *mockSiloRepo) GetSilo() domain.Silo { return domain.Silo{} }
 func (m *mockSiloRepo) GetState(name, version string) (domain.InstallState, error) {
 	return domain.StateNone, nil
 }
@@ -91,6 +93,10 @@ func TestResolveVersionConstraint_NoMatch(t *testing.T) {
 	_, err := resolveVersionConstraint(versions, "7")
 	if err == nil {
 		t.Fatal("expected error for non-matching constraint")
+	}
+	var notFound *VersionNotFoundError
+	if !errors.As(err, &notFound) || notFound.Constraint != "7" {
+		t.Fatalf("error = %v, want *VersionNotFoundError for constraint 7", err)
 	}
 }
 
@@ -820,7 +826,7 @@ func TestSyncPatchesNilServiceIsNoop(t *testing.T) {
 // extractSiloRepo simulates a successful extraction.
 type extractSiloRepo struct{ mockSiloRepo }
 
-func (r *extractSiloRepo) Extract(archivePath, destDir string) (bool, error) {
+func (r *extractSiloRepo) Extract(ctx context.Context, archivePath, destDir string) (bool, error) {
 	src := filepath.Join(destDir, "php-8.5.12")
 	if err := os.MkdirAll(src, 0o755); err != nil {
 		return false, err
@@ -848,7 +854,7 @@ func TestPreparePHPSourceCleansPartialExtraction(t *testing.T) {
 	patcherSvc := &testPatcherService{}
 	deps := &Service{reg: regSvc, silo: siloSvc, patcher: patcherSvc}
 
-	if err := preparePHPSource(deps, "8.5.12", work); err != nil {
+	if err := preparePHPSource(context.Background(), deps, "8.5.12", work); err != nil {
 		t.Fatalf("preparePHPSource: %v", err)
 	}
 	if source.Find(filepath.Join(work, "src"), "php") == "" {
@@ -1063,11 +1069,13 @@ type testSiloService struct {
 	extract bool
 }
 
-func (s *testSiloService) Download(name, version string) (bool, error) { return false, nil }
-func (s *testSiloService) DownloadURL(url, checksumType, checksumValue string) (bool, error) {
+func (s *testSiloService) Download(ctx context.Context, name, version string) (bool, error) {
 	return false, nil
 }
-func (s *testSiloService) Extract(archivePath, destDir string) (bool, error) {
+func (s *testSiloService) DownloadURL(ctx context.Context, url, checksumType, checksumValue string) (bool, error) {
+	return false, nil
+}
+func (s *testSiloService) Extract(ctx context.Context, archivePath, destDir string) (bool, error) {
 	if !s.extract {
 		return false, nil
 	}

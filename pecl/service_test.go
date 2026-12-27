@@ -2,7 +2,9 @@ package pecl
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -240,11 +242,11 @@ func TestExtractArchive(t *testing.T) {
 	}
 
 	extractDir := filepath.Join(dir, "extracted")
-	if err := extractArchive(tgzPath, extractDir); err != nil {
+	if err := extractArchive(context.Background(), tgzPath, extractDir); err != nil {
 		t.Fatalf("extractArchive error: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(extractDir, "content", "config.m4")); os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(extractDir, "content", "config.m4")); errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("extracted file not found")
 	}
 }

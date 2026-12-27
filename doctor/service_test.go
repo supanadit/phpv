@@ -2,6 +2,8 @@ package doctor
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -395,7 +397,7 @@ func (m *fakeRepository) GetInstallState(root, version string) (domain.InstallSt
 
 func (m *fakeRepository) ExtensionManifestReadable(root, version string) error {
 	path := filepath.Join(root, "packages", "php", version, "extensions.json")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	_, err := os.ReadFile(path)
@@ -406,7 +408,7 @@ func (m *fakeRepository) ListInstalledExtensions(root, version string) ([]string
 	path := filepath.Join(root, "packages", "php", version, "extensions.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, err

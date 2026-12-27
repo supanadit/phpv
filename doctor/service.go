@@ -1,7 +1,9 @@
 package doctor
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sort"
 	"strings"
@@ -322,7 +324,7 @@ func (s *Service) checkCacheWritable(root string) []Issue {
 func (s *Service) checkStateFiles(root string) []Issue {
 	versions, err := s.repo.ListPHPVersions(root)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return []Issue{{

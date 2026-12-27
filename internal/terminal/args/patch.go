@@ -44,101 +44,107 @@ func (h *PHPHandler) patchCmd() *cobra.Command {
 			"are new or changed relative to the local manifest are downloaded, and remote\n" +
 			"deletions are applied. An optional scope limits the delta: a bare argument is\n" +
 			"a PHP version (e.g. `phpv patch update 7.4`), or give [package] [version].",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			scope, err := parsePatchScope(args)
-			if err != nil {
-				return err
-			}
-			res, err := h.patchSync.Update(h.ctx, scope)
-			if err != nil {
-				return err
-			}
-			if res.UpToDate {
-				fmt.Println("Patch tree is already up to date.")
-				return nil
-			}
-			if scope != nil && len(res.Downloaded) == 0 && len(res.Deleted) == 0 {
-				fmt.Printf("No patches match the requested scope (%s).\n", scopeLabel(*scope))
-				return nil
-			}
-			for _, p := range res.Downloaded {
-				fmt.Printf("Downloaded %s\n", p)
-			}
-			for _, p := range res.Deleted {
-				fmt.Printf("Removed %s\n", p)
-			}
-			fmt.Printf("Patch tree synced to revision %s.\n", shortRev(res.Revision))
-			return nil
-		},
+		RunE: h.patchUpdate,
 	}
 
 	status := &cobra.Command{
 		Use:   "status",
 		Short: "Show patch tree revision, check time, and update availability",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			st, err := h.patchSync.Status(h.ctx)
-			if err != nil {
-				// Report the recorded local state even when the remote
-				// cannot be reached.
-				fmt.Printf("Recorded revision: %s\n", orNone(st.Revision))
-				fmt.Printf("Files synced:      %d\n", st.Files)
-				if !st.LastCheck.IsZero() {
-					fmt.Printf("Last check:        %s\n", st.LastCheck.Format("2006-01-02 15:04:05"))
-				}
-				return err
-			}
-			fmt.Printf("Recorded revision: %s\n", orNone(st.Revision))
-			fmt.Printf("Remote revision:   %s\n", orNone(st.RemoteRev))
-			fmt.Printf("Files synced:      %d\n", st.Files)
-			if st.LastCheck.IsZero() {
-				fmt.Println("Last check:        never")
-			} else {
-				fmt.Printf("Last check:        %s", st.LastCheck.Format("2006-01-02 15:04:05"))
-				if st.InLease {
-					fmt.Print(" (inside stale-lease window)")
-				}
-				fmt.Println()
-			}
-			if st.UpdateDue {
-				fmt.Println("An update is available: run `phpv patch update`.")
-			} else {
-				fmt.Println("Patch tree is up to date.")
-			}
-			return nil
-		},
+		RunE:  h.patchStatus,
 	}
 
 	list := &cobra.Command{
 		Use:   "list [package] [version]",
 		Short: "List the patches that would apply for a package version",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			scope, err := parsePatchScope(args)
-			if err != nil {
-				return err
-			}
-			if scope == nil {
-				return fmt.Errorf("usage: phpv patch list [package] [version]")
-			}
-			entries := h.patchLister.EntriesFor(scope.Package, scope.Version)
-			if len(entries) == 0 {
-				fmt.Printf("No patches match %s@%s.\n", scope.Package, scope.Version)
-				return nil
-			}
-			fmt.Printf("Patches for %s@%s (in application order):\n", scope.Package, scope.Version)
-			for _, e := range entries {
-				for _, f := range e.PatchFiles {
-					fmt.Printf("  [%s] %s\n", e.Source, patchBase(f))
-				}
-				if e.Manifest != nil {
-					fmt.Printf("  [%s] %s (flags manifest)\n", e.Source, manifestRelPath(e))
-				}
-			}
-			return nil
-		},
+		RunE:  h.patchList,
 	}
 
 	cmd.AddCommand(update, status, list)
 	return cmd
+}
+
+func (h *PHPHandler) patchUpdate(cmd *cobra.Command, args []string) error {
+	scope, err := parsePatchScope(args)
+	if err != nil {
+		return err
+	}
+	res, err := h.patchSync.Update(cmd.Context(), scope)
+	if err != nil {
+		return err
+	}
+	if res.UpToDate {
+		fmt.Println("Patch tree is already up to date.")
+		return nil
+	}
+	if scope != nil && len(res.Downloaded) == 0 && len(res.Deleted) == 0 {
+		fmt.Printf("No patches match the requested scope (%s).\n", scopeLabel(*scope))
+		return nil
+	}
+	for _, p := range res.Downloaded {
+		fmt.Printf("Downloaded %s\n", p)
+	}
+	for _, p := range res.Deleted {
+		fmt.Printf("Removed %s\n", p)
+	}
+	fmt.Printf("Patch tree synced to revision %s.\n", shortRev(res.Revision))
+	return nil
+}
+
+func (h *PHPHandler) patchStatus(cmd *cobra.Command, args []string) error {
+	st, err := h.patchSync.Status(cmd.Context())
+	if err != nil {
+		// Report the recorded local state even when the remote
+		// cannot be reached.
+		fmt.Printf("Recorded revision: %s\n", orNone(st.Revision))
+		fmt.Printf("Files synced:      %d\n", st.Files)
+		if !st.LastCheck.IsZero() {
+			fmt.Printf("Last check:        %s\n", st.LastCheck.Format("2006-01-02 15:04:05"))
+		}
+		return err
+	}
+	fmt.Printf("Recorded revision: %s\n", orNone(st.Revision))
+	fmt.Printf("Remote revision:   %s\n", orNone(st.RemoteRev))
+	fmt.Printf("Files synced:      %d\n", st.Files)
+	if st.LastCheck.IsZero() {
+		fmt.Println("Last check:        never")
+	} else {
+		fmt.Printf("Last check:        %s", st.LastCheck.Format("2006-01-02 15:04:05"))
+		if st.InLease {
+			fmt.Print(" (inside stale-lease window)")
+		}
+		fmt.Println()
+	}
+	if st.UpdateDue {
+		fmt.Println("An update is available: run `phpv patch update`.")
+	} else {
+		fmt.Println("Patch tree is up to date.")
+	}
+	return nil
+}
+
+func (h *PHPHandler) patchList(cmd *cobra.Command, args []string) error {
+	scope, err := parsePatchScope(args)
+	if err != nil {
+		return err
+	}
+	if scope == nil {
+		return fmt.Errorf("usage: phpv patch list [package] [version]")
+	}
+	entries := h.patchLister.EntriesFor(scope.Package, scope.Version)
+	if len(entries) == 0 {
+		fmt.Printf("No patches match %s@%s.\n", scope.Package, scope.Version)
+		return nil
+	}
+	fmt.Printf("Patches for %s@%s (in application order):\n", scope.Package, scope.Version)
+	for _, e := range entries {
+		for _, f := range e.PatchFiles {
+			fmt.Printf("  [%s] %s\n", e.Source, patchBase(f))
+		}
+		if e.Manifest != nil {
+			fmt.Printf("  [%s] %s (flags manifest)\n", e.Source, manifestRelPath(e))
+		}
+	}
+	return nil
 }
 
 func shortRev(rev string) string {
@@ -166,12 +172,14 @@ func patchTreeSummary() string {
 	}
 	if fi, err := os.Stat(managed); err == nil && fi.IsDir() {
 		files := 0
-		_ = filepath.WalkDir(managed, func(p string, d os.DirEntry, err error) error {
+		if err := filepath.WalkDir(managed, func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && !strings.HasPrefix(d.Name(), ".") {
 				files++
 			}
 			return nil
-		})
+		}); err != nil {
+			return fmt.Sprintf("Patch tree: cannot inspect %s: %v", managed, err)
+		}
 		lease := domain.DefaultLease
 		if v := os.Getenv("PHPV_PATCH_LEASE"); v != "" {
 			if d, err := time.ParseDuration(v); err == nil {

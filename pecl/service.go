@@ -3,8 +3,10 @@ package pecl
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,8 +21,6 @@ import (
 
 // PECLSilo is the storage capability pecl consumes, so app/main.go can
 // inject the concrete silo service without a module import.
-//
-//go:generate mockery --name PECLSilo
 type PECLSilo interface {
 	PackagePrefix(name, version string) string
 	PECLArchivePath(name, version string) string
@@ -29,8 +29,6 @@ type PECLSilo interface {
 }
 
 // IniEditor is the php.ini editing capability pecl consumes.
-//
-//go:generate mockery --name IniEditor
 type IniEditor interface {
 	Resolve(prefix, phpConfigBin string) string
 	Enable(phpBin, iniPath, extName string, zendHint bool) (string, error)
@@ -108,7 +106,7 @@ func (s *Service) installPackage(ctx context.Context, pkg peclPackage, opts inst
 	phpVersion, jobs, extraINI := opts.phpVersion, opts.jobs, opts.extraINI
 	prefix := s.silo.PackagePrefix("php", phpVersion)
 	phpBin := filepath.Join(prefix, "bin", "php")
-	if _, err := os.Stat(phpBin); os.IsNotExist(err) {
+	if _, err := os.Stat(phpBin); errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("PHP %s is not installed at %s", phpVersion, prefix)
 	}
 
@@ -125,7 +123,7 @@ func (s *Service) installArchive(ctx context.Context, spec archiveSpec) (*Instal
 	archivePath, extName, extVersion, phpVersion, jobs, extraINI := spec.archivePath, spec.extName, spec.extVersion, spec.phpVersion, spec.jobs, spec.extraINI
 	prefix := s.silo.PackagePrefix("php", phpVersion)
 	phpBin := filepath.Join(prefix, "bin", "php")
-	if _, err := os.Stat(phpBin); os.IsNotExist(err) {
+	if _, err := os.Stat(phpBin); errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("PHP %s is not installed at %s", phpVersion, prefix)
 	}
 
@@ -152,7 +150,7 @@ func (s *Service) installArchive(ctx context.Context, spec archiveSpec) (*Instal
 		os.RemoveAll(extractDir)
 	}
 
-	if err := extractArchive(archivePath, extractDir); err != nil {
+	if err := extractArchive(ctx, archivePath, extractDir); err != nil {
 		cleanup()
 		return nil, fmt.Errorf("extract pecl archive: %w", err)
 	}
@@ -338,12 +336,12 @@ func parseNameVersion(archivePath string) (name, version string, err error) {
 	return base, "unknown", nil
 }
 
-func extractArchive(archivePath, destDir string) error {
+func extractArchive(ctx context.Context, archivePath, destDir string) error {
 	if err := os.MkdirAll(destDir, 0755); err != nil {
 		return fmt.Errorf("create extract dir: %w", err)
 	}
 
-	cmd := exec.Command("tar", "-xzf", archivePath, "-C", destDir)
+	cmd := exec.CommandContext(ctx, "tar", "-xzf", archivePath, "-C", destDir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("extract %s: %w\n%s", archivePath, err, out)
 	}
@@ -407,10 +405,13 @@ type peclDownloader struct {
 	base string
 }
 
-const peclDefaultBase = "https://pecl.php.net"
+const (
+	peclDefaultBase = "https://pecl.php.net"
+	peclHTTPTimeout = 2 * time.Minute
+)
 
 func newPECLDownloader() *peclDownloader {
-	return &peclDownloader{client: http.DefaultClient, base: peclDefaultBase}
+	return &peclDownloader{client: &http.Client{Timeout: peclHTTPTimeout}, base: peclDefaultBase}
 }
 
 type peclRestResponse struct {
@@ -647,15 +648,24 @@ func (d *peclDownloader) Download(pkg peclPackage, destDir string) (string, erro
 		return "", fmt.Errorf("download %s: HTTP %d", pkg.URL, resp.StatusCode)
 	}
 
-	f, err := os.Create(destPath)
+	tmpPath := destPath + ".part"
+	f, err := os.Create(tmpPath)
 	if err != nil {
-		return "", fmt.Errorf("create %s: %w", destPath, err)
+		return "", fmt.Errorf("create %s: %w", tmpPath, err)
 	}
-	defer f.Close()
 
 	if _, err := io.Copy(f, resp.Body); err != nil {
-		os.Remove(destPath)
-		return "", fmt.Errorf("write %s: %w", destPath, err)
+		f.Close()
+		os.Remove(tmpPath)
+		return "", fmt.Errorf("write %s: %w", tmpPath, err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmpPath)
+		return "", fmt.Errorf("close %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		os.Remove(tmpPath)
+		return "", fmt.Errorf("move %s to %s: %w", tmpPath, destPath, err)
 	}
 
 	return destPath, nil

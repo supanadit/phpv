@@ -5,13 +5,17 @@ package mirror
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/supanadit/phpv/domain"
+	"github.com/supanadit/phpv/internal/patch"
 	vsn "github.com/supanadit/phpv/pkg/version"
 )
 
@@ -27,8 +31,6 @@ const (
 type RemoteFile = domain.RemoteFile
 
 // Remote is the publication source of the patch tree.
-//
-//go:generate mockery --name Remote
 type Remote interface {
 	// ListTree returns every file under patches/ at the latest revision, plus the revision.
 	ListTree(ctx context.Context) ([]RemoteFile, string, error)
@@ -50,6 +52,7 @@ type Service struct {
 	remote Remote
 	root   string
 	lease  time.Duration
+	mu     sync.Mutex
 }
 
 // NewService creates a sync service over the managed tree at root; 0 lease = default.
@@ -67,11 +70,25 @@ func NewService(remote Remote, root string, lease time.Duration) *Service {
 
 // Update syncs the managed tree; a scope restricts touches and keeps the revision.
 func (s *Service) Update(ctx context.Context, scope *Scope) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := s.lockTree(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	defer unlock()
+	return s.update(ctx, scope)
+}
+
+func (s *Service) update(ctx context.Context, scope *Scope) (Result, error) {
 	files, revision, err := s.remote.ListTree(ctx)
 	if err != nil {
 		return Result{}, fmt.Errorf("list remote patch tree: %w", err)
 	}
-	manifest := s.loadManifest()
+	manifest, err := s.loadManifest()
+	if err != nil {
+		return Result{}, err
+	}
 	var download, toDelete []RemoteFile
 	remoteSet := make(map[string]string, len(files))
 	for _, f := range files {
@@ -99,7 +116,7 @@ func (s *Service) Update(ctx context.Context, scope *Scope) (Result, error) {
 		manifest[f.Path] = f.BlobSHA
 	}
 	for _, f := range toDelete {
-		if err := os.Remove(filepath.Join(s.root, filepath.FromSlash(f.Path))); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(filepath.Join(s.root, filepath.FromSlash(f.Path))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return Result{}, fmt.Errorf("remove %s: %w", f.Path, err)
 		}
 		res.Deleted = append(res.Deleted, f.Path)
@@ -128,6 +145,17 @@ func (s *Service) Update(ctx context.Context, scope *Scope) (Result, error) {
 // EnsureFresh is the install-path hook: within the lease window it does nothing;
 // otherwise it checks the remote revision and syncs only on change.
 func (s *Service) EnsureFresh(ctx context.Context) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if lc, ok := s.lastCheck(); ok && time.Since(lc) < s.lease {
+		return Result{SkippedCheck: true}, nil
+	}
+	unlock, err := s.lockTree(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	defer unlock()
+	// Another process may have refreshed the tree while we waited for the lock.
 	if lc, ok := s.lastCheck(); ok && time.Since(lc) < s.lease {
 		return Result{SkippedCheck: true}, nil
 	}
@@ -141,13 +169,18 @@ func (s *Service) EnsureFresh(ctx context.Context) (Result, error) {
 		}
 		return Result{Revision: revision, UpToDate: true}, nil
 	}
-	return s.Update(ctx, nil)
+	return s.update(ctx, nil)
 }
 
 // Status reports the managed tree state, checking the remote for updates.
 func (s *Service) Status(ctx context.Context) (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	st := Status{}
-	manifest := s.loadManifest()
+	manifest, err := s.loadManifest()
+	if err != nil {
+		return st, fmt.Errorf("load patch manifest: %w", err)
+	}
 	st.Files = len(manifest)
 	st.Revision = s.recordedRevision()
 	if lc, ok := s.lastCheck(); ok {
@@ -176,40 +209,7 @@ func scopeMatches(path string, sc Scope) bool {
 	if sc.Version == "" {
 		return true
 	}
-	return vsn.MatchVersionRange(dirRangeExpr(rangeDir), sc.Version)
-}
-
-// dirRangeExpr maps a range-directory name to a version-range expression.
-func dirRangeExpr(dir string) string {
-	if dir == "any" || dir == "" {
-		return ""
-	}
-	if strings.HasSuffix(dir, "+") {
-		return ">=" + strings.TrimSuffix(dir, "+")
-	}
-	if a, b, ok := strings.Cut(dir, "-"); ok && a != "" && b != "" {
-		if isPlainVersion(a) && isPlainVersion(b) {
-			return ">=" + a + ",<" + b
-		}
-	}
-	return "=" + dir
-}
-
-func isPlainVersion(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, seg := range strings.Split(s, ".") {
-		if seg == "" {
-			return false
-		}
-		for _, r := range seg {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-	}
-	return true
+	return vsn.MatchVersionRange(patch.DirRangeExpr(rangeDir), sc.Version)
 }
 
 // stageBlob downloads into a sibling temp file and renames, so no partial file remains.
@@ -243,10 +243,16 @@ func (s *Service) saveManifest(manifest map[string]string) error {
 	}
 	return writeAtomic(filepath.Join(s.root, ManifestFileName), data)
 }
-func (s *Service) loadManifest() map[string]string {
+func (s *Service) loadManifest() (map[string]string, error) {
 	m := make(map[string]string)
-	_ = json.Unmarshal([]byte(s.readMeta(ManifestFileName)), &m)
-	return m
+	data := s.readMeta(ManifestFileName)
+	if data == "" {
+		return m, nil
+	}
+	if err := json.Unmarshal([]byte(data), &m); err != nil {
+		return nil, fmt.Errorf("parse patch manifest: %w", err)
+	}
+	return m, nil
 }
 
 // readMeta returns the trimmed content of a sync metadata file, or "".

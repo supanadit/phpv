@@ -64,7 +64,12 @@ runs:
         HASH=$(cat \
           internal/repository/memory/*.go \
           internal/repository/disk/*.go \
-          assembler/service.go \
+          internal/archive/*.go \
+          internal/build/*.go \
+          internal/process/*.go \
+          internal/patch/*.go \
+          internal/paths/*.go \
+          assembler/*.go \
           bundle/service.go \
           app/main.go \
           go.mod \
@@ -77,7 +82,12 @@ runs:
         DEP_HASH=$(cat \
           internal/repository/memory/*.go \
           internal/repository/disk/*.go \
-          assembler/service.go \
+          internal/archive/*.go \
+          internal/build/*.go \
+          internal/process/*.go \
+          internal/patch/*.go \
+          internal/paths/*.go \
+          assembler/*.go \
           go.mod \
           go.sum \
           $(find patches -type f -not -path 'patches/php/*' | sort) \

@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -36,17 +37,20 @@ func (s *Service) CheckForUpdate() (latest string, hasUpdate bool, err error) {
 	return latest, true, nil
 }
 
-func (s *Service) SelfUpdate(ctx context.Context) error {
+func (s *Service) SelfUpdate(ctx context.Context, out io.Writer) error {
+	if out == nil {
+		out = io.Discard
+	}
 	latest, hasUpdate, err := s.CheckForUpdate()
 	if err != nil {
 		return err
 	}
 	if !hasUpdate {
-		fmt.Printf("Already up to date (%s)\n", s.version)
+		fmt.Fprintf(out, "Already up to date (%s)\n", s.version)
 		return nil
 	}
 
-	fmt.Printf("Updating from %s to %s...\n", s.version, latest)
+	fmt.Fprintf(out, "Updating from %s to %s...\n", s.version, latest)
 
 	rel, err := s.repo.FetchLatestRelease()
 	if err != nil {
@@ -94,14 +98,14 @@ func (s *Service) SelfUpdate(ctx context.Context) error {
 	s.repo.Remove(testFile)
 
 	tmpFile := filepath.Join(execDir, ".phpv_update_download")
-	fmt.Printf("Downloading %s (%d bytes)...\n", downloadURL, assetSize)
+	fmt.Fprintf(out, "Downloading %s (%d bytes)...\n", downloadURL, assetSize)
 
 	if err := s.repo.DownloadFile(ctx, downloadURL, tmpFile); err != nil {
 		return fmt.Errorf("download: %w", err)
 	}
 
 	if checksumsURL != "" {
-		fmt.Println("Verifying checksum...")
+		fmt.Fprintln(out, "Verifying checksum...")
 		cs, err := s.repo.FetchChecksums(checksumsURL)
 		if err != nil {
 			s.repo.Remove(tmpFile)
@@ -116,7 +120,7 @@ func (s *Service) SelfUpdate(ctx context.Context) error {
 			s.repo.Remove(tmpFile)
 			return fmt.Errorf("checksum verification failed: %w", err)
 		}
-		fmt.Println("✓ Checksum verified")
+		fmt.Fprintln(out, "✓ Checksum verified")
 	}
 
 	if err := s.repo.Chmod(tmpFile, 0o755); err != nil {
@@ -139,7 +143,7 @@ func (s *Service) SelfUpdate(ctx context.Context) error {
 	}
 
 	s.repo.Remove(backupFile)
-	fmt.Printf("✓ Updated to %s\n", latest)
+	fmt.Fprintf(out, "✓ Updated to %s\n", latest)
 	return nil
 }
 

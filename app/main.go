@@ -20,7 +20,7 @@ import (
 	"github.com/supanadit/phpv/extension"
 	"github.com/supanadit/phpv/forge"
 	"github.com/supanadit/phpv/graph"
-	"github.com/supanadit/phpv/internal/repository"
+	"github.com/supanadit/phpv/internal/paths"
 	"github.com/supanadit/phpv/internal/repository/disk"
 	"github.com/supanadit/phpv/internal/repository/memory"
 	"github.com/supanadit/phpv/internal/terminal/args"
@@ -41,7 +41,7 @@ var version = "dev"
 // two PHPV_ROOT patch trees: synced (managed by `phpv patch update`) and
 // user-local (never touched by sync), user-local taking precedence.
 func NewPatchesRepository() *disk.PatchRepository {
-	root := repository.ResolveRoot()
+	root := paths.ResolveRoot()
 	return disk.NewPatchRepository(
 		filepath.Join(root, "patches"),
 		filepath.Join(root, "patches-local"),
@@ -50,7 +50,7 @@ func NewPatchesRepository() *disk.PatchRepository {
 
 // NewPatchLister exposes the on-disk patch tree to the terminal channel.
 func NewPatchLister() args.PatchLister {
-	root := repository.ResolveRoot()
+	root := paths.ResolveRoot()
 	return disk.NewPatchRepository(
 		filepath.Join(root, "patches"),
 		filepath.Join(root, "patches-local"),
@@ -60,14 +60,14 @@ func NewPatchLister() args.PatchLister {
 // NewPatchSyncService targets the managed patch tree at PHPV_ROOT/patches/
 // with the publication remote (this repository's main branch).
 func NewPatchSyncService() *mirror.Service {
-	root := repository.ResolveRoot()
+	root := paths.ResolveRoot()
 	return mirror.NewService(disk.NewPatchRemote(), filepath.Join(root, "patches"), 0)
 }
 
 func RegisterRootCmd(rootCmd *cobra.Command, lc fx.Lifecycle) {
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
-			return rootCmd.Execute()
+			return rootCmd.ExecuteContext(ctx)
 		},
 	})
 }
@@ -78,7 +78,6 @@ type terminalDeps struct {
 	fx.In
 
 	RootCmd     *cobra.Command
-	Lifecycle   fx.Lifecycle
 	Silo        *silo.Service
 	Assembler   *assembler.Service
 	Registry    *registry.Service
@@ -126,6 +125,7 @@ func NewServerManagerFactory() args.ServerManagerFactory {
 			CLIPrefix:              deps.CLIPrefix,
 			InstalledServerVersion: deps.InstalledServerVersion,
 			ServerPrefix:           deps.ServerPrefix,
+			Out:                    os.Stdout,
 		})}
 	}
 }
@@ -133,11 +133,11 @@ func NewServerManagerFactory() args.ServerManagerFactory {
 // server service providers: the terminal channel consumes these through
 // consumer-owned interfaces rather than importing concrete modules.
 func NewFPMServiceForServer(a *assembler.Service) *assembler.FPMService {
-	return assembler.NewFPMService(a, repository.ResolveRoot())
+	return assembler.NewFPMService(a, paths.ResolveRoot())
 }
 
 func NewApacheServiceForServer(a *assembler.Service) *assembler.ApacheService {
-	return assembler.NewApacheService(a, repository.ResolveRoot())
+	return assembler.NewApacheService(a, paths.ResolveRoot())
 }
 
 // assemblerDepsIn collects the concrete services the assembler composes.
@@ -157,12 +157,13 @@ func NewAssemblerDeps(in assemblerDepsIn) assembler.ServiceDeps {
 	return assembler.ServiceDeps{
 		Graph: in.Graph, Extensions: in.Extensions, Silo: in.Silo, Forge: in.Forge,
 		Patcher: in.Patcher, Registry: in.Registry, Mirror: in.Mirror,
+		Out: os.Stdout,
 	}
 }
 
 func wireTerminal(deps terminalDeps) {
 	args.NewPHPHandler(args.HandlerDeps{
-		RootCmd: deps.RootCmd, Lifecycle: deps.Lifecycle, Silo: deps.Silo,
+		RootCmd: deps.RootCmd, Silo: deps.Silo,
 		Assembler: deps.Assembler, Registry: deps.Registry, Bundle: deps.Bundle,
 		System: deps.System, Shim: deps.Shim, PECL: deps.PECL, Config: deps.Config,
 		Doctor: deps.Doctor, Update: deps.Update, PatchSync: deps.PatchSync,

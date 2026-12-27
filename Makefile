@@ -7,6 +7,8 @@
 #                   (defaults PHPV_ROOT to $HOME/.phpv)
 #   make clean      Remove build artifacts
 #   make test       Run the test suite
+#   make test-race  Run the test suite with the race detector
+#   make vet        Run go vet
 #
 # Overrides:
 #   make install PHPV_ROOT=/custom/root        -> /custom/root/bin/phpv
@@ -55,7 +57,7 @@ LDFLAGS := -ldflags "-X $(VERSION_PKG).version=$(VERSION)"
 
 # --- Targets -----------------------------------------------------------------
 
-.PHONY: all build install clean test
+.PHONY: all build install clean test test-race vet
 
 all: build
 
@@ -81,3 +83,9 @@ clean:
 
 test:
 	$(GO) test ./...
+
+test-race:
+	$(GO) test -race ./...
+
+vet:
+	$(GO) vet ./...

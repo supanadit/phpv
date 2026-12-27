@@ -1,12 +1,14 @@
 package disk
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/supanadit/phpv/domain"
-	"github.com/supanadit/phpv/internal/repository"
+	"github.com/supanadit/phpv/internal/paths"
 )
 
 type ConfigRepository struct {
@@ -14,7 +16,7 @@ type ConfigRepository struct {
 }
 
 func NewConfigRepository() *ConfigRepository {
-	root := repository.ResolveRoot()
+	root := paths.ResolveRoot()
 	return &ConfigRepository{root: root}
 }
 
@@ -25,7 +27,7 @@ func (r *ConfigRepository) Path() string {
 func (r *ConfigRepository) Load() (domain.ConfigData, error) {
 	data, err := os.ReadFile(r.Path())
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return domain.ConfigData{}, nil
 		}
 		return domain.ConfigData{}, err

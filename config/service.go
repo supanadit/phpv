@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -22,27 +23,110 @@ type keyDef struct {
 	key  string
 	typ  string
 	desc string
+	get  func(Data) string
+	set  func(*Data, string) error
+}
+
+func stringKey(key, desc string, get func(Data) string, set func(*Data, string), validate func(string) error) keyDef {
+	return keyDef{
+		key: key, typ: "string", desc: desc,
+		get: get,
+		set: func(d *Data, v string) error {
+			if v == "" {
+				return fmt.Errorf("value for %q must not be empty", key)
+			}
+			if validate != nil {
+				if err := validate(v); err != nil {
+					return err
+				}
+			}
+			set(d, v)
+			return nil
+		},
+	}
 }
 
 var knownKeys = []keyDef{
-	{key: "cache_dir", typ: "string", desc: "Download cache directory path"},
-	{key: "concurrency", typ: "int", desc: "Number of parallel build jobs (default: CPU count)"},
-	{key: "compiler", typ: "string", desc: "C compiler used for builds (e.g., gcc, clang, zig)"},
-	{key: "mirror", typ: "string", desc: "PHP download mirror URL"},
-	{key: "static_libgcc", typ: "bool", desc: "Statically link libgcc in static builds"},
-	{key: "server", typ: "string", desc: "Global default webserver for `phpv server run` (caddy, nginx, apache)"},
-	{key: "server_version", typ: "string", desc: "Default webserver version for `phpv server run`"},
-	{key: "server_sapi", typ: "string", desc: "Global default PHP SAPI for `phpv server run` (fpm, modphp)"},
-	{key: "thread_safety", typ: "string", desc: "Default Windows PHP thread safety variant (nts, ts)"},
+	stringKey("cache_dir", "Download cache directory path",
+		func(d Data) string { return d.CacheDir },
+		func(d *Data, v string) { d.CacheDir = v }, nil),
+	{
+		key: "concurrency", typ: "int", desc: "Number of parallel build jobs (default: CPU count)",
+		get: func(d Data) string {
+			if d.Concurrency == 0 {
+				return ""
+			}
+			return strconv.Itoa(d.Concurrency)
+		},
+		set: func(d *Data, v string) error {
+			n, err := parseInt(v)
+			if err != nil {
+				return fmt.Errorf("value for %q must be an integer: %w", "concurrency", err)
+			}
+			if n < 1 {
+				return fmt.Errorf("value for %q must be positive", "concurrency")
+			}
+			d.Concurrency = n
+			return nil
+		},
+	},
+	stringKey("compiler", "C compiler used for builds (e.g., gcc, clang, zig)",
+		func(d Data) string { return d.Compiler },
+		func(d *Data, v string) { d.Compiler = v }, nil),
+	stringKey("mirror", "PHP download mirror URL",
+		func(d Data) string { return d.Mirror },
+		func(d *Data, v string) { d.Mirror = v }, nil),
+	{
+		key: "static_libgcc", typ: "bool", desc: "Statically link libgcc in static builds",
+		get: func(d Data) string { return strconv.FormatBool(d.StaticLibGCC) },
+		set: func(d *Data, v string) error {
+			b, err := parseBool(v)
+			if err != nil {
+				return fmt.Errorf("value for %q must be true or false: %w", "static_libgcc", err)
+			}
+			d.StaticLibGCC = b
+			return nil
+		},
+	},
+	stringKey("server", "Global default webserver for `phpv server run` (caddy, nginx, apache)",
+		func(d Data) string { return d.Server },
+		func(d *Data, v string) { d.Server = v },
+		func(v string) error {
+			if !webidentity.IsValidServerName(v) {
+				return fmt.Errorf("invalid server %q (available: %s)", v, strings.Join(webidentity.ServerNames(), ", "))
+			}
+			return nil
+		}),
+	stringKey("server_version", "Default webserver version for `phpv server run`",
+		func(d Data) string { return d.ServerVersion },
+		func(d *Data, v string) { d.ServerVersion = v }, nil),
+	stringKey("server_sapi", "Global default PHP SAPI for `phpv server run` (fpm, modphp)",
+		func(d Data) string { return d.ServerSAPI },
+		func(d *Data, v string) { d.ServerSAPI = v },
+		func(v string) error {
+			if v != "fpm" && v != "modphp" {
+				return fmt.Errorf("invalid SAPI %q (available: fpm, modphp)", v)
+			}
+			return nil
+		}),
+	stringKey("thread_safety", "Default Windows PHP thread safety variant (nts, ts)",
+		func(d Data) string { return d.ThreadSafety },
+		func(d *Data, v string) { d.ThreadSafety = v },
+		func(v string) error {
+			if v != "nts" && v != "ts" {
+				return fmt.Errorf("invalid thread_safety %q (available: nts, ts)", v)
+			}
+			return nil
+		}),
 }
 
-var knownMap map[string]keyDef
-
-func init() {
-	knownMap = make(map[string]keyDef, len(knownKeys))
+func lookupKey(key string) (keyDef, bool) {
 	for _, k := range knownKeys {
-		knownMap[k.key] = k
+		if k.key == key {
+			return k, true
+		}
 	}
+	return keyDef{}, false
 }
 
 type Service struct {
@@ -69,7 +153,7 @@ func (s *Service) save() error {
 }
 
 func (s *Service) Get(key string) (string, error) {
-	def, ok := knownMap[key]
+	def, ok := lookupKey(key)
 	if !ok {
 		return "", fmt.Errorf("unknown config key: %q (use `phpv config list` to see available keys)", key)
 	}
@@ -80,44 +164,11 @@ func (s *Service) Get(key string) (string, error) {
 	if err := s.load(); err != nil {
 		return "", err
 	}
-
-	switch def.typ {
-	case "string":
-		switch key {
-		case "cache_dir":
-			return s.data.CacheDir, nil
-		case "compiler":
-			return s.data.Compiler, nil
-		case "mirror":
-			return s.data.Mirror, nil
-		case "server":
-			return s.data.Server, nil
-		case "server_version":
-			return s.data.ServerVersion, nil
-		case "server_sapi":
-			return s.data.ServerSAPI, nil
-		case "thread_safety":
-			return s.data.ThreadSafety, nil
-		}
-	case "int":
-		switch key {
-		case "concurrency":
-			if s.data.Concurrency == 0 {
-				return "", nil
-			}
-			return fmt.Sprintf("%d", s.data.Concurrency), nil
-		}
-	case "bool":
-		switch key {
-		case "static_libgcc":
-			return fmt.Sprintf("%t", s.data.StaticLibGCC), nil
-		}
-	}
-	return "", nil
+	return def.get(s.data), nil
 }
 
 func (s *Service) Set(key, value string) error {
-	def, ok := knownMap[key]
+	def, ok := lookupKey(key)
 	if !ok {
 		return fmt.Errorf("unknown config key: %q (use `phpv config list` to see available keys)", key)
 	}
@@ -128,60 +179,9 @@ func (s *Service) Set(key, value string) error {
 	if err := s.load(); err != nil {
 		return err
 	}
-
-	switch def.typ {
-	case "string":
-		if value == "" {
-			return fmt.Errorf("value for %q must not be empty", key)
-		}
-		switch key {
-		case "cache_dir":
-			s.data.CacheDir = value
-		case "compiler":
-			s.data.Compiler = value
-		case "mirror":
-			s.data.Mirror = value
-		case "server":
-			if !webidentity.IsValidServerName(value) {
-				return fmt.Errorf("invalid server %q (available: %s)", value, strings.Join(webidentity.ServerNames(), ", "))
-			}
-			s.data.Server = value
-		case "server_version":
-			s.data.ServerVersion = value
-		case "server_sapi":
-			if value != "fpm" && value != "modphp" {
-				return fmt.Errorf("invalid SAPI %q (available: fpm, modphp)", value)
-			}
-			s.data.ServerSAPI = value
-		case "thread_safety":
-			if value != "nts" && value != "ts" {
-				return fmt.Errorf("invalid thread_safety %q (available: nts, ts)", value)
-			}
-			s.data.ThreadSafety = value
-		}
-	case "int":
-		n, err := parseInt(value)
-		if err != nil {
-			return fmt.Errorf("value for %q must be an integer: %w", key, err)
-		}
-		if n < 1 {
-			return fmt.Errorf("value for %q must be positive", key)
-		}
-		switch key {
-		case "concurrency":
-			s.data.Concurrency = n
-		}
-	case "bool":
-		b, err := parseBool(value)
-		if err != nil {
-			return fmt.Errorf("value for %q must be true or false: %w", key, err)
-		}
-		switch key {
-		case "static_libgcc":
-			s.data.StaticLibGCC = b
-		}
+	if err := def.set(&s.data, value); err != nil {
+		return err
 	}
-
 	return s.save()
 }
 
@@ -193,38 +193,9 @@ func (s *Service) List() ([]string, error) {
 		return nil, err
 	}
 
-	var lines []string
+	lines := make([]string, 0, len(knownKeys))
 	for _, k := range knownKeys {
-		v := ""
-		switch k.typ {
-		case "string":
-			switch k.key {
-			case "cache_dir":
-				v = s.data.CacheDir
-			case "compiler":
-				v = s.data.Compiler
-			case "mirror":
-				v = s.data.Mirror
-			case "server":
-				v = s.data.Server
-			case "server_version":
-				v = s.data.ServerVersion
-			case "thread_safety":
-				v = s.data.ThreadSafety
-			}
-		case "int":
-			switch k.key {
-			case "concurrency":
-				if s.data.Concurrency > 0 {
-					v = fmt.Sprintf("%d", s.data.Concurrency)
-				}
-			}
-		case "bool":
-			switch k.key {
-			case "static_libgcc":
-				v = fmt.Sprintf("%t", s.data.StaticLibGCC)
-			}
-		}
+		v := k.get(s.data)
 		if v == "" {
 			v = "(unset)"
 		}

@@ -16,8 +16,6 @@ import (
 
 // BundleSilo is the storage capability bundle consumes. It is declared here
 // so app/main.go can inject the concrete silo service without a module import.
-//
-//go:generate mockery --name BundleSilo
 type BundleSilo interface {
 	PackagePrefix(name, version string) string
 	MarkComplete(name, version string) error

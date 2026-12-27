@@ -3,7 +3,9 @@ package launchers
 import (
 	"bufio"
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,8 +17,6 @@ import (
 
 // ShimSilo is the storage capability shim consumes. It is declared here so
 // app/main.go can inject the concrete silo service without a module import.
-//
-//go:generate mockery --name ShimSilo
 type ShimSilo interface {
 	GetSilo() domain.Silo
 	IsSystemMode() bool
@@ -191,7 +191,7 @@ func isPHPScript(path string) bool {
 func (s *Service) pruneStaleShims(generated map[string]bool) error {
 	entries, err := os.ReadDir(s.bin)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return err

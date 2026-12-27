@@ -10,3 +10,6 @@ configureFlags:
   - "--without-zstd"
   - "--without-nghttp2"
   - "--without-zlib"
+platforms:
+  - linux
+  - darwin

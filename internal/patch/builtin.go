@@ -189,7 +189,7 @@ func parseRange(s string) (start, count int, err error) {
 
 // safeJoin joins root and a diff path, rejecting escapes from root.
 func safeJoin(root, rel string) (string, error) {
-	if rel == "" || filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) {
+	if rel == "" || filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) || hasDriveLetter(rel) {
 		return "", fmt.Errorf("unsafe patch target path %q", rel)
 	}
 	for _, seg := range strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' }) {
@@ -198,6 +198,16 @@ func safeJoin(root, rel string) (string, error) {
 		}
 	}
 	return filepath.Join(root, filepath.FromSlash(rel)), nil
+}
+
+// hasDriveLetter reports whether p starts with a Windows drive designator
+// ("C:..."). filepath.IsAbs does not flag drive-relative forms like "C:foo".
+func hasDriveLetter(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0]
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
 }
 
 // textFile is a file split into lines with its line-ending style.

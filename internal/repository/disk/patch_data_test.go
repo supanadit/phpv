@@ -87,7 +87,6 @@ func TestLegacyPatchRanges(t *testing.T) {
 		{"php", "5.0.5", "0001-openssl-lhash-compat"},
 		{"php", "5.1.6", "0001-openssl-lhash-compat"},
 		{"php", "5.6.40", "0001-configure-curl-cflags"},
-		{"openssl", "1.0.1u", "0001-add-darwin64-arm64-target"},
 		{"icu", "58.2", "0001-gcc15-compat"},
 	}
 	for _, tc := range cases {
@@ -99,6 +98,25 @@ func TestLegacyPatchRanges(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s@%s did not select %s", tc.pkg, tc.version, tc.want)
+		}
+	}
+
+	// The OpenSSL 1.0.1u arm64 Configure target is darwin-only. It must be
+	// selected on macOS and filtered out everywhere else via flags.yaml
+	// `platforms`, not applied blindly on Linux.
+	darwinRepo := NewPatchRepository(repoPatchesDir(t), "", WithGOOS("darwin"))
+	darwinFound := false
+	for _, p := range darwinRepo.PatchesFor("openssl", "1.0.1u") {
+		if p.Name == "0001-add-darwin64-arm64-target" {
+			darwinFound = true
+		}
+	}
+	if !darwinFound {
+		t.Error("openssl@1.0.1u did not select 0001-add-darwin64-arm64-target on darwin")
+	}
+	for _, p := range repo.PatchesFor("openssl", "1.0.1u") {
+		if p.Name == "0001-add-darwin64-arm64-target" {
+			t.Error("openssl@1.0.1u darwin-only patch unexpectedly selected on linux")
 		}
 	}
 

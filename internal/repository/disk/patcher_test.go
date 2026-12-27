@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/supanadit/phpv/internal/patch"
+	"gopkg.in/yaml.v3"
 )
 
 // writeTree materializes a patch tree: keys are slash-separated relative
@@ -506,6 +507,50 @@ func TestLoadManifestFromFile(t *testing.T) {
 	}
 	if len(m.ConfigureFlags) != 1 || m.ConfigureFlags[0] != "-DZLIB_ROOT={{dep:zlib}}" {
 		t.Fatalf("ConfigureFlags = %v", m.ConfigureFlags)
+	}
+}
+
+func TestManifestPlatformsFiltering(t *testing.T) {
+	var unixOnly PatchManifest
+	if err := yaml.Unmarshal([]byte("platforms:\n  - linux\n  - darwin\n"), &unixOnly); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	for _, goos := range []string{"linux", "darwin"} {
+		if !unixOnly.AppliesTo(goos) {
+			t.Errorf("platforms [linux,darwin] should admit %s", goos)
+		}
+	}
+	if unixOnly.AppliesTo("windows") {
+		t.Error("platforms [linux,darwin] must not admit windows")
+	}
+
+	var legacy PatchManifest
+	if err := yaml.Unmarshal([]byte("extraCFlags:\n  - \"-DFOO\"\n"), &legacy); err != nil {
+		t.Fatalf("unmarshal legacy: %v", err)
+	}
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		if !legacy.AppliesTo(goos) {
+			t.Errorf("manifest without platforms must admit %s", goos)
+		}
+	}
+}
+
+// Older phpv releases parse flags.yaml with only extraCFlags/configureFlags
+// and ignore unknown keys. A manifest carrying `platforms:` must remain
+// parseable by those binaries (yaml.v3 drops the unknown field), otherwise
+// publishing platform-scoped data would break already-released clients.
+func TestManifestLegacyParserIgnoresPlatforms(t *testing.T) {
+	type legacyManifest struct {
+		ExtraCFlags    []string `yaml:"extraCFlags"`
+		ConfigureFlags []string `yaml:"configureFlags"`
+	}
+	data := []byte("extraCFlags:\n  - \"-std=gnu89\"\nplatforms:\n  - linux\n  - darwin\n")
+	var legacy legacyManifest
+	if err := yaml.Unmarshal(data, &legacy); err != nil {
+		t.Fatalf("legacy parser rejected manifest: %v", err)
+	}
+	if len(legacy.ExtraCFlags) != 1 || legacy.ExtraCFlags[0] != "-std=gnu89" {
+		t.Errorf("legacy parser lost extraCFlags: %v", legacy.ExtraCFlags)
 	}
 }
 

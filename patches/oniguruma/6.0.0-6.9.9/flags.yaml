@@ -3,3 +3,6 @@
 extraCFlags:
   - "-Wno-error=incompatible-pointer-types"
   - "-Wno-incompatible-pointer-types"
+platforms:
+  - linux
+  - darwin

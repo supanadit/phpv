@@ -24,3 +24,8 @@ jobs:
 
       - name: Test
         run: go test -race ./...
+
+      - name: Test (builtin patch engine)
+        env:
+          PHPV_PATCH_ENGINE: builtin
+        run: go test -race ./internal/patch/... ./internal/repository/disk/...

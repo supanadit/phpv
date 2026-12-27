@@ -14,3 +14,6 @@ extraCFlags:
   - "-Wno-error=implicit-function-declaration"
   - "-Wno-error=incompatible-pointer-types"
   - "-Wno-error=int-conversion"
+platforms:
+  - linux
+  - darwin

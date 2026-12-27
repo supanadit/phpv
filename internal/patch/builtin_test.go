@@ -169,7 +169,7 @@ func TestBuiltinAtomicOnFailure(t *testing.T) {
 }
 
 func TestBuiltinRejectsPathEscape(t *testing.T) {
-	for _, target := range []string{"a/../../etc/passwd", "a//abs/path"} {
+	for _, target := range []string{"a/../../etc/passwd", "a//abs/path", "C:foo", `C:\foo`} {
 		patch := "--- " + target + "\n+++ " + target + "\n@@ -1,1 +1,1 @@\n-x\n+y\n"
 		if _, err := applyString(t, nil, patch); err == nil || !strings.Contains(err.Error(), "unsafe") {
 			t.Errorf("%s: expected unsafe path error, got %v", target, err)
